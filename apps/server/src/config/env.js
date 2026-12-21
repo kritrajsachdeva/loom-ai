@@ -3,6 +3,7 @@ const path = require("path");
 const dotenv = require("dotenv");
 const { z } = require("zod");
 const modelsConfig = require("./models.config.json");
+const { buildKeyRing } = require("../utils/crypto");
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../");
 
@@ -44,6 +45,9 @@ const envSchema = z.object({
   DATABASE_URL: z.string().optional().default(""),
   DATABASE_PATH: z.string().optional().default("./data/loom.db"),
   FIREBASE_PROJECT_ID: z.string().optional().default(""),
+  KEYS_MASTER_SECRET: z.string().optional().default(""),
+  KEYS_MASTER_SECRET_VERSION: z.coerce.number().int().positive().default(1),
+  KEYS_MASTER_SECRETS: z.string().optional().default(""),
   CORS_ORIGIN: z.string().min(1).default("http://localhost:5173"),
   MAX_INPUT_CHARS: z.coerce.number().int().positive().default(8000),
   MAX_SUBTASKS: z.coerce.number().int().min(1).max(10).default(5),
@@ -56,6 +60,10 @@ const envSchema = z.object({
 });
 
 function getActiveProviders(envObj) {
+  // Per ACCOUNTS.md §5, server-wide env provider keys are dev/test only.
+  if (process.env.NODE_ENV === "production") {
+    return [];
+  }
   const active = [];
   for (const [name, cfg] of Object.entries(modelsConfig.providers)) {
     const hasKey = Boolean(envObj[cfg.keyEnv]?.trim());
@@ -81,6 +89,19 @@ function resolveDatabasePath(dbPath) {
 
 let cachedEnv = null;
 
+function validateProductionSecurity(env, { isProd = process.env.NODE_ENV === "production" } = {}) {
+  if (isProd) {
+    if (!env.DATABASE_URL?.trim()) {
+      throw new Error("DATABASE_URL is required in production.");
+    }
+    if (!env.FIREBASE_PROJECT_ID?.trim()) {
+      throw new Error("FIREBASE_PROJECT_ID is required in production.");
+    }
+  }
+  // Always validate KEYS_MASTER_SECRET(S) format when set, and require in production.
+  buildKeyRing(env, { isProd });
+}
+
 function validateEnv({ force = false, strictProviders = true } = {}) {
   if (cachedEnv && !force) return cachedEnv;
 
@@ -99,17 +120,12 @@ function validateEnv({ force = false, strictProviders = true } = {}) {
     DATABASE_PATH: resolveDatabasePath(parsed.data.DATABASE_PATH),
   };
 
-  if (process.env.NODE_ENV === "production") {
-    if (!env.DATABASE_URL?.trim()) {
-      console.error("[EnvConfig] DATABASE_URL is required in production.");
-      process.exit(1);
-    }
-    if (!env.FIREBASE_PROJECT_ID?.trim()) {
-      console.error(
-        "[EnvConfig] FIREBASE_PROJECT_ID is required in production.",
-      );
-      process.exit(1);
-    }
+  try {
+    validateProductionSecurity(env);
+  } catch (err) {
+    console.error(`[EnvConfig] ${err.message}`);
+    if (process.env.NODE_ENV !== "test") process.exit(1);
+    throw err;
   }
 
   if (env.MERGE_BUDGET_MS >= env.RUN_TIMEOUT_MS) {
@@ -121,7 +137,11 @@ function validateEnv({ force = false, strictProviders = true } = {}) {
 
   const activeProviders = getActiveProviders(env);
 
-  if (process.env.NODE_ENV !== "test" && strictProviders) {
+  if (
+    process.env.NODE_ENV !== "test" &&
+    process.env.NODE_ENV !== "production" &&
+    strictProviders
+  ) {
     if (activeProviders.length < 2) {
       console.error(
         `[EnvConfig] At least 2 providers must be active (found ${activeProviders.length}: ${activeProviders.join(", ") || "none"}). Add API keys to .env (see .env.example).`,
@@ -142,6 +162,7 @@ function validateEnv({ force = false, strictProviders = true } = {}) {
 
 module.exports = {
   validateEnv,
+  validateProductionSecurity,
   getActiveProviders,
   REPO_ROOT,
 };

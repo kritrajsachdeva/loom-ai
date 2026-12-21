@@ -20,6 +20,7 @@ const {
 } = require("../services/conversations.service");
 const { saveRun } = require("../services/runs.service");
 const { logger } = require("../utils/logger");
+const { redact } = require("../utils/redact");
 
 const router = express.Router();
 
@@ -172,7 +173,7 @@ router.post(
 
       if (res.writableEnded || abortController.signal.aborted) return;
       if (event === "done" || event === "error") terminalSent = true;
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      res.write(`event: ${event}\ndata: ${JSON.stringify(redact(data))}\n\n`);
     };
 
     try {
@@ -223,7 +224,7 @@ router.post(
           });
         }
       } else {
-        logger.error("Chat SSE pipeline error:", err.message);
+        logger.error("Chat SSE pipeline error:", redact(err.message));
         emit("error", {
           message:
             "The AI services are busy right now. Please try again in a moment.",

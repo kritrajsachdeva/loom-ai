@@ -8,6 +8,7 @@ const { callModel } = require("../providers/call-model");
 const { getRoleConfig } = require("../providers/registry");
 const { limiter } = require("../providers/limiter");
 const { classifyPrompt } = require("../router-model/classifier");
+const { redact } = require("../utils/redact");
 const {
   buildPdfWithMeta,
   parseRequestedPdfPages,
@@ -256,7 +257,7 @@ async function runVisionPath({
     if (signal?.aborted) throw err;
     const subLatencyMs = Date.now() - subStartedAt;
     const totalLatencyMs = Date.now() - startedAt;
-    emit("subtask_failed", { id: "t1", error: err.message });
+    emit("subtask_failed", { id: "t1", error: redact(err.message) });
     emit("error", {
       message:
         "Vision services are busy right now. Please try again in a moment.",
@@ -285,7 +286,7 @@ async function runVisionPath({
           model: usedModel,
           output: null,
           status: "failed",
-          error: err.message,
+          error: redact(err.message),
           tokensIn: null,
           tokensOut: null,
           latencyMs: subLatencyMs,
@@ -631,7 +632,7 @@ async function runPipeline({
               model: usedModel,
               output: fullText,
               status: "done",
-              error: err.message,
+              error: redact(err.message),
               tokensIn: finalUsage?.tokensIn ?? null,
               tokensOut: finalUsage?.tokensOut ?? null,
               latencyMs: subLatencyMs,
@@ -641,7 +642,8 @@ async function runPipeline({
       }
 
       const totalLatencyMs = Date.now() - startedAt;
-      emit("subtask_failed", { id: task.id, error: err.message });
+      const safeErr = redact(err.message);
+      emit("subtask_failed", { id: task.id, error: safeErr });
       emit("error", {
         message:
           "The AI services are busy or unavailable right now. Please try again in a moment.",
@@ -671,7 +673,7 @@ async function runPipeline({
             model: usedModel,
             output: null,
             status: "failed",
-            error: err.message,
+            error: safeErr,
             tokensIn: null,
             tokensOut: null,
             latencyMs: subLatencyMs,

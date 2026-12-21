@@ -4,13 +4,15 @@
  * Provides standardized methods for logging info, debug, warn, and error messages.
  */
 
+const { redact } = require("./redact");
+
 /**
  * Log informational messages.
  * @param {string} message
  * @param {Object} [meta]
  */
 function info(message, meta) {
-  console.log(`[INFO] ${message}`, meta || "");
+  console.log(`[INFO] ${redact(message)}`, meta ? redact(meta) : "");
 }
 
 /**
@@ -19,7 +21,7 @@ function info(message, meta) {
  * @param {Object} [meta]
  */
 function debug(message, meta) {
-  console.log(`[DEBUG] ${message}`, meta || "");
+  console.log(`[DEBUG] ${redact(message)}`, meta ? redact(meta) : "");
 }
 
 /**
@@ -28,7 +30,7 @@ function debug(message, meta) {
  * @param {Object} [meta]
  */
 function warn(message, meta) {
-  console.warn(`[WARN] ${message}`, meta || "");
+  console.warn(`[WARN] ${redact(message)}`, meta ? redact(meta) : "");
 }
 
 /**
@@ -37,7 +39,10 @@ function warn(message, meta) {
  * @param {Error|Object} [errorDetails]
  */
 function error(message, errorDetails) {
-  console.error(`[ERROR] ${message}`, errorDetails || "");
+  console.error(
+    `[ERROR] ${redact(message)}`,
+    errorDetails ? redact(errorDetails) : "",
+  );
 }
 
 const logger = {

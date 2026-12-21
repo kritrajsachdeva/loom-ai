@@ -13,8 +13,11 @@ services:
         sync: false
       - key: FIREBASE_PROJECT_ID
         sync: false
+      - key: KEYS_MASTER_SECRET
+        sync: false
       - key: CORS_ORIGIN
         sync: false
+      # Optional dev/legacy keys below; ignored when NODE_ENV=production
       - key: GROQ_API_KEY
         sync: false
       - key: OPENROUTER_API_KEY

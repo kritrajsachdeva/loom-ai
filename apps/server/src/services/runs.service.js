@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { getDb } = require("../db/db");
+const { redact } = require("../utils/redact");
 
 async function saveRun(runData) {
   const db = getDb();
@@ -14,12 +15,12 @@ async function saveRun(runData) {
       [
         runData.runId,
         runData.conversationId,
-        runData.userMessage,
+        redact(runData.userMessage),
         runData.mode,
-        JSON.stringify(runData.plan || {}),
+        JSON.stringify(redact(runData.plan || {})),
         runData.plannerSource || "llm",
         JSON.stringify(runData.promptVersions || {}),
-        runData.finalAnswer || "",
+        redact(runData.finalAnswer || ""),
         runData.degraded ? 1 : 0,
         runData.totalLatencyMs ?? 0,
         runData.status || "done",
@@ -42,9 +43,9 @@ async function saveRun(runData) {
           JSON.stringify(s.dependsOn || []),
           s.provider || null,
           s.model || null,
-          s.output || null,
+          s.output ? redact(s.output) : null,
           s.status || "done",
-          s.error || null,
+          s.error ? redact(s.error) : null,
           s.tokensIn ?? null,
           s.tokensOut ?? null,
           s.latencyMs ?? 0,

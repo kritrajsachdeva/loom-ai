@@ -1,4 +1,5 @@
 const { callModel } = require("../providers/call-model");
+const { redact } = require("../utils/redact");
 const codePrompt = require("../prompts/specialists/code.v1");
 const reasoningPrompt = require("../prompts/specialists/reasoning_math.v1");
 const writingPrompt = require("../prompts/specialists/writing.v1");
@@ -151,7 +152,7 @@ async function runSpecialist({
       model: null,
       output: null,
       status: timedOut ? "timed_out" : "failed",
-      error: err.message,
+      error: redact(err.message),
       tokensIn: null,
       tokensOut: null,
       latencyMs: Date.now() - startedAt,
