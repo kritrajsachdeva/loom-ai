@@ -41,7 +41,8 @@ const envSchema = z.object({
   CLOUDFLARE_ACCOUNT_ID: z.string().optional().default(""),
   EXCLUDE_TRAINING_PROVIDERS: booleanString,
   PORT: z.coerce.number().int().positive().default(3001),
-  DATABASE_PATH: z.string().min(1).default("./data/loom.db"),
+  DATABASE_URL: z.string().optional().default(""),
+  DATABASE_PATH: z.string().optional().default("./data/loom.db"),
   CORS_ORIGIN: z.string().min(1).default("http://localhost:5173"),
   MAX_INPUT_CHARS: z.coerce.number().int().positive().default(8000),
   MAX_SUBTASKS: z.coerce.number().int().min(1).max(10).default(5),
@@ -96,6 +97,11 @@ function validateEnv({ force = false, strictProviders = true } = {}) {
     ...parsed.data,
     DATABASE_PATH: resolveDatabasePath(parsed.data.DATABASE_PATH),
   };
+
+  if (process.env.NODE_ENV === "production" && !env.DATABASE_URL?.trim()) {
+    console.error("[EnvConfig] DATABASE_URL is required in production.");
+    process.exit(1);
+  }
 
   if (env.MERGE_BUDGET_MS >= env.RUN_TIMEOUT_MS) {
     console.error(

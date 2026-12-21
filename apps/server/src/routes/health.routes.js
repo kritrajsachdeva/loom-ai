@@ -33,6 +33,7 @@ async function fetchOpenRouterQuota() {
 
 router.get("/", async (req, res) => {
   const env = validateEnv();
+  await limiter.ensureHydrated();
   const orKeyInfo = await fetchOpenRouterQuota();
   if (orKeyInfo) {
     const daily = orKeyInfo.free_model_daily_requests;

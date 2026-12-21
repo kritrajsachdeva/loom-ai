@@ -87,6 +87,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-test-"));
     const { createApp } = require("../src/app");
     const app = createApp({ dbPath: ":memory:" });
+    await app.ready;
     await new Promise((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
         const addr = server.address();
@@ -102,7 +103,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
       server = null;
     }
     const { closeDb } = require("../src/db/db");
-    closeDb();
+    await closeDb();
     if (tmpDir && fs.existsSync(tmpDir)) {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -198,7 +199,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
       addMessage,
       getLatestConversationAttachments,
     } = require("../src/services/conversations.service");
-    addMessage({
+    await addMessage({
       conversationId,
       role: "user",
       content: "analyze pdf",
@@ -212,7 +213,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
         },
       ],
     });
-    const carried = getLatestConversationAttachments(conversationId);
+    const carried = await getLatestConversationAttachments(conversationId);
     expect(carried).toHaveLength(1);
     expect(carried[0].name).toBe("doc.pdf");
 
@@ -220,7 +221,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     const {
       exportLogsToJsonl,
     } = require("../src/services/export-logs.service");
-    const exported = exportLogsToJsonl(tmpDir);
+    const exported = await exportLogsToJsonl(tmpDir);
     expect(exported.count).toBe(2);
     const lines = fs.readFileSync(exported.outPath, "utf8").trim().split("\n");
     const record = JSON.parse(lines[0]);
@@ -317,9 +318,9 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
       createConversation,
     } = require("../src/services/conversations.service");
     const sessionId = "session-pin-test-12345";
-    const olderConv = createConversation(sessionId, "Older Pinned");
+    const olderConv = await createConversation(sessionId, "Older Pinned");
     await new Promise((r) => setTimeout(r, 15));
-    const newerConv = createConversation(sessionId, "Newer Regular");
+    const newerConv = await createConversation(sessionId, "Newer Regular");
 
     const headers = {
       "Content-Type": "application/json",
@@ -388,9 +389,9 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
       createConversation,
     } = require("../src/services/conversations.service");
     const sessionId = "session-paging-test-123";
-    createConversation(sessionId, "Chat 1");
-    createConversation(sessionId, "Chat 2");
-    createConversation(sessionId, "Chat 3");
+    await createConversation(sessionId, "Chat 1");
+    await createConversation(sessionId, "Chat 2");
+    await createConversation(sessionId, "Chat 3");
 
     const headers = { "X-Session-Id": sessionId };
     const page1Res = await fetch(
@@ -413,7 +414,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     expect(page2.data.hasMore).toBe(false);
   });
 
-  it("derives chat titles from attached file names or first meaningful request instead of generic filler", () => {
+  it("derives chat titles from attached file names or first meaningful request instead of generic filler", async () => {
     const {
       makeTitleFromMessage,
       createConversation,
@@ -435,18 +436,18 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     ).toBe("Q4_Financials.pdf");
 
     const sessionId = "session-title-test-123";
-    const conv = createConversation(sessionId);
-    addMessage({ conversationId: conv.id, role: "user", content: "hi" });
-    expect(getConversation(conv.id, sessionId).conversation.title).toBe(
+    const conv = await createConversation(sessionId);
+    await addMessage({ conversationId: conv.id, role: "user", content: "hi" });
+    expect((await getConversation(conv.id, sessionId)).conversation.title).toBe(
       "New Chat",
     );
 
-    addMessage({
+    await addMessage({
       conversationId: conv.id,
       role: "user",
       content: "please explain how SQLite WAL mode works",
     });
-    expect(getConversation(conv.id, sessionId).conversation.title).toBe(
+    expect((await getConversation(conv.id, sessionId)).conversation.title).toBe(
       "Explain how SQLite WAL mode works",
     );
   });

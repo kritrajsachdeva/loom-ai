@@ -26,7 +26,7 @@ router.post(
       });
     }
 
-    const record = saveFeedback({
+    const record = await saveFeedback({
       ...parsed.data,
       sessionId: req.sessionId,
     });

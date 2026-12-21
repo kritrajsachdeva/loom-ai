@@ -2,15 +2,18 @@ const { validateEnv } = require("../config/env");
 const { initDatabase, closeDb } = require("../db/db");
 const { exportLogsToJsonl } = require("../services/export-logs.service");
 
-function main() {
+async function main() {
   validateEnv({ strictProviders: false });
-  initDatabase();
+  await initDatabase();
   try {
-    const { outPath, count } = exportLogsToJsonl();
+    const { outPath, count } = await exportLogsToJsonl();
     console.log(`Exported ${count} runs to ${outPath}`);
   } finally {
-    closeDb();
+    await closeDb();
   }
 }
 
-main();
+main().catch((err) => {
+  console.error("Failed to export logs:", err);
+  process.exit(1);
+});

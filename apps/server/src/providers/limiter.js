@@ -126,8 +126,8 @@ function parseResetDurationMs(val) {
 function getOptionalDb() {
   if (process.env.NODE_ENV === "test") return null;
   try {
-    const { getDb } = require("../db/db");
-    return getDb();
+    const { hasActiveDb, getDb } = require("../db/db");
+    return hasActiveDb() ? getDb() : null;
   } catch {
     return null;
   }
@@ -137,12 +137,14 @@ class ProviderLimiter {
   constructor() {
     this.states = new Map();
     this.hydrated = false;
+    this.hydratePromise = null;
     this.resetAll();
   }
 
   resetAll() {
     this.states.clear();
     this.hydrated = false;
+    this.hydratePromise = null;
     const now = Date.now();
     for (const [name, cfg] of Object.entries(modelsConfig.providers)) {
       this.states.set(name, {
@@ -210,94 +212,97 @@ class ProviderLimiter {
     };
   }
 
-  _hydrateFromDb() {
+  async ensureHydrated() {
     if (this.hydrated) return;
+    if (this.hydratePromise) return this.hydratePromise;
     const db = getOptionalDb();
     if (!db) return;
-    this.hydrated = true;
 
-    const now = Date.now();
-    try {
-      const rows = db
-        .prepare("SELECT provider, data_json, reset_at FROM provider_quotas")
-        .all();
-      for (const row of rows) {
-        const state = this.states.get(row.provider);
-        if (!state) continue;
-        const resetMs = Date.parse(row.reset_at);
-        const saved = JSON.parse(row.data_json || "{}");
+    this.hydratePromise = (async () => {
+      const now = Date.now();
+      try {
+        const res = await db.query(
+          "SELECT provider, data_json, reset_at FROM provider_quotas",
+        );
+        for (const row of res.rows) {
+          const state = this.states.get(row.provider);
+          if (!state) continue;
+          const resetMs = Date.parse(row.reset_at);
+          const saved = JSON.parse(row.data_json || "{}");
 
-        // Always inspect per-model buckets independently of UTC midnight rollover,
-        // since providers like Groq use sliding 24h windows per model.
-        const cleanedModels = {};
-        for (const [mKey, bucket] of Object.entries(saved.byModel || {})) {
-          if (bucket && typeof bucket.limit === "number" && bucket.limit > 0) {
-            if (bucket.resetAt && Date.parse(bucket.resetAt) <= now) {
-              cleanedModels[mKey] = {
-                limit: bucket.limit,
-                remaining: bucket.limit,
-                resetAt: null,
-              };
-            } else {
-              cleanedModels[mKey] = bucket;
+          const cleanedModels = {};
+          for (const [mKey, bucket] of Object.entries(saved.byModel || {})) {
+            if (bucket && typeof bucket.limit === "number" && bucket.limit > 0) {
+              if (bucket.resetAt && Date.parse(bucket.resetAt) <= now) {
+                cleanedModels[mKey] = {
+                  limit: bucket.limit,
+                  remaining: bucket.limit,
+                  resetAt: null,
+                };
+              } else {
+                cleanedModels[mKey] = bucket;
+              }
+            }
+          }
+          state.byModel = cleanedModels;
+
+          if (saved.headerQuota) {
+            state.headerQuota = saved.headerQuota;
+          }
+          this._recomputeHeaderQuotaFromModels(state, now);
+
+          const expired = !Number.isNaN(resetMs) && now >= resetMs;
+          if (!expired) {
+            state.requestsToday = saved.requestsToday ?? state.requestsToday;
+            state.tokensToday = saved.tokensToday ?? state.tokensToday;
+            state.neuronsToday = saved.neuronsToday ?? state.neuronsToday;
+            if (!Number.isNaN(resetMs)) state.nextResetAt = resetMs;
+          }
+        }
+
+        for (const state of this.states.values()) {
+          const windowStartIso = new Date(
+            computeWindowStartMs(state.cfg.resetTz || "UTC", now),
+          ).toISOString();
+          const aggRes = await db.query(
+            `SELECT COUNT(*)::int AS cnt,
+                    COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0)::int AS tok
+             FROM subtasks
+             WHERE provider = $1 AND created_at >= $2`,
+            [state.name, windowStartIso],
+          );
+          const agg = aggRes.rows[0];
+          if (agg) {
+            if (state.requestsToday < Number(agg.cnt || 0)) {
+              state.requestsToday = Number(agg.cnt || 0);
+            }
+            if (state.tokensToday < Number(agg.tok || 0)) {
+              state.tokensToday = Number(agg.tok || 0);
             }
           }
         }
-        state.byModel = cleanedModels;
-
-        if (saved.headerQuota) {
-          state.headerQuota = saved.headerQuota;
-        }
-        this._recomputeHeaderQuotaFromModels(state, now);
-
-        const expired = !Number.isNaN(resetMs) && now >= resetMs;
-        if (!expired) {
-          state.requestsToday = saved.requestsToday ?? state.requestsToday;
-          state.tokensToday = saved.tokensToday ?? state.tokensToday;
-          state.neuronsToday = saved.neuronsToday ?? state.neuronsToday;
-          if (!Number.isNaN(resetMs)) state.nextResetAt = resetMs;
-        }
+        this.hydrated = true;
+      } catch {
+        // Ignore if table not ready yet
+      } finally {
+        this.hydratePromise = null;
       }
+    })();
 
-      // Backfill current window counts from subtasks per provider in that provider's timezone
-      for (const state of this.states.values()) {
-        const windowStartIso = new Date(
-          computeWindowStartMs(state.cfg.resetTz || "UTC", now),
-        ).toISOString();
-        const agg = db
-          .prepare(
-            `SELECT COUNT(*) as cnt,
-                    COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) as tok
-             FROM subtasks
-             WHERE provider = ? AND created_at >= ?`,
-          )
-          .get(state.name, windowStartIso);
-        if (agg) {
-          if (state.requestsToday < Number(agg.cnt || 0)) {
-            state.requestsToday = Number(agg.cnt || 0);
-          }
-          if (state.tokensToday < Number(agg.tok || 0)) {
-            state.tokensToday = Number(agg.tok || 0);
-          }
-        }
-      }
-    } catch {
-      // Ignore if table not ready yet
-    }
+    return this.hydratePromise;
   }
 
   _persistState(state) {
     const db = getOptionalDb();
     if (!db) return;
-    try {
-      db.prepare(
-        `INSERT INTO provider_quotas (provider, data_json, reset_at, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(provider) DO UPDATE SET
-           data_json = excluded.data_json,
-           reset_at = excluded.reset_at,
-           updated_at = excluded.updated_at`,
-      ).run(
+    db.query(
+      `INSERT INTO provider_quotas (provider, data_json, reset_at, updated_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT(provider) DO UPDATE SET
+         data_json = excluded.data_json,
+         reset_at = excluded.reset_at,
+         updated_at = excluded.updated_at`,
+      [
         state.name,
         JSON.stringify({
           requestsToday: state.requestsToday,
@@ -308,10 +313,8 @@ class ProviderLimiter {
         }),
         new Date(state.nextResetAt).toISOString(),
         new Date().toISOString(),
-      );
-    } catch {
-      // Non-fatal
-    }
+      ],
+    ).catch(() => {});
   }
 
   _rolloverIfNeeded(state, now = Date.now()) {
@@ -367,7 +370,6 @@ class ProviderLimiter {
   }
 
   canUse(providerName, now = Date.now(), model = null) {
-    this._hydrateFromDb();
     if (
       !this.isConfigured(providerName) ||
       this.isExcludedByPrivacy(providerName)
@@ -508,7 +510,6 @@ class ProviderLimiter {
     providerName,
     { rpd, requestsToday, remainingRequests, isFreeTier, creditsRemaining } = {},
   ) {
-    this._hydrateFromDb();
     const state = this.states.get(providerName);
     if (!state) return;
 
@@ -596,7 +597,6 @@ class ProviderLimiter {
   }
 
   getProviderStatuses() {
-    this._hydrateFromDb();
     const now = Date.now();
     const statuses = {};
     for (const [name, state] of this.states.entries()) {

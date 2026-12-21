@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const { getDb } = require("../db/db");
 
-function saveFeedback({
+async function saveFeedback({
   runId,
   subtaskId = null,
   rating,
@@ -9,33 +9,33 @@ function saveFeedback({
   sessionId,
 }) {
   const db = getDb();
-  const run = db
-    .prepare(
-      `SELECT r.id FROM runs r
-       JOIN conversations c ON c.id = r.conversation_id
-       WHERE r.id = ? AND c.session_id = ?`,
-    )
-    .get(runId, sessionId);
-
-  if (!run) {
+  const runRes = await db.query(
+    `SELECT r.id FROM runs r
+     JOIN conversations c ON c.id = r.conversation_id
+     WHERE r.id = $1 AND c.session_id = $2`,
+    [runId, sessionId],
+  );
+  if (!runRes.rows[0]) {
     return null;
   }
 
   const now = new Date().toISOString();
-  const existing = subtaskId
-    ? db
-        .prepare("SELECT id FROM feedback WHERE run_id = ? AND subtask_id = ?")
-        .get(runId, subtaskId)
-    : db
-        .prepare(
-          "SELECT id FROM feedback WHERE run_id = ? AND subtask_id IS NULL",
-        )
-        .get(runId);
+  const existingRes = subtaskId
+    ? await db.query(
+        "SELECT id FROM feedback WHERE run_id = $1 AND subtask_id = $2",
+        [runId, subtaskId],
+      )
+    : await db.query(
+        "SELECT id FROM feedback WHERE run_id = $1 AND subtask_id IS NULL",
+        [runId],
+      );
+  const existing = existingRes.rows[0];
 
   if (existing) {
-    db.prepare(
-      "UPDATE feedback SET rating = ?, comment = ?, created_at = ? WHERE id = ?",
-    ).run(rating, comment, now, existing.id);
+    await db.query(
+      "UPDATE feedback SET rating = $1, comment = $2, created_at = $3 WHERE id = $4",
+      [rating, comment, now, existing.id],
+    );
     return {
       id: existing.id,
       run_id: runId,
@@ -47,9 +47,10 @@ function saveFeedback({
   }
 
   const id = crypto.randomUUID();
-  db.prepare(
-    "INSERT INTO feedback (id, run_id, subtask_id, rating, comment, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-  ).run(id, runId, subtaskId, rating, comment, now);
+  await db.query(
+    "INSERT INTO feedback (id, run_id, subtask_id, rating, comment, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+    [id, runId, subtaskId, rating, comment, now],
+  );
 
   return {
     id,

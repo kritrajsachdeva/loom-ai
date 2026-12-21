@@ -84,27 +84,27 @@ router.post(
     let conversationId = requestedConvId;
 
     if (conversationId) {
-      const existing = getConversation(conversationId, req.sessionId);
+      const existing = await getConversation(conversationId, req.sessionId);
       if (!existing) {
         return res
           .status(404)
           .json({ success: false, error: "Conversation not found." });
       }
     } else {
-      const created = createConversation(req.sessionId);
+      const created = await createConversation(req.sessionId);
       conversationId = created.id;
     }
 
     let history;
     if (regenerate && requestedConvId) {
-      removeTrailingAssistantAfterLastUser(conversationId);
-      history = getHistoryBeforeLastUserMessage(conversationId, 6);
+      await removeTrailingAssistantAfterLastUser(conversationId);
+      history = await getHistoryBeforeLastUserMessage(conversationId, 6);
     } else {
       if (editMessageId && requestedConvId) {
-        truncateConversationFromMessage(conversationId, editMessageId);
+        await truncateConversationFromMessage(conversationId, editMessageId);
       }
-      history = getRecentHistory(conversationId, 6);
-      addMessage({
+      history = await getRecentHistory(conversationId, 6);
+      await addMessage({
         conversationId,
         role: "user",
         content: message,
@@ -115,7 +115,7 @@ router.post(
     const effectiveAttachments =
       attachments.length > 0
         ? attachments
-        : getLatestConversationAttachments(conversationId);
+        : await getLatestConversationAttachments(conversationId);
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -188,9 +188,9 @@ router.post(
         signal: abortController.signal,
       });
 
-      saveRun(runResult);
+      await saveRun(runResult);
       if (runResult.finalAnswer) {
-        addMessage({
+        await addMessage({
           conversationId,
           role: "assistant",
           content: runResult.finalAnswer,
@@ -201,7 +201,7 @@ router.post(
     } catch (err) {
       if (abortController.signal.aborted) {
         if (partialText.trim() && capturedRunId) {
-          saveRun({
+          await saveRun({
             runId: capturedRunId,
             conversationId,
             userMessage: message,
@@ -215,7 +215,7 @@ router.post(
             status: "stopped",
             subtasks: Array.from(capturedSubtasks.values()),
           });
-          addMessage({
+          await addMessage({
             conversationId,
             role: "assistant",
             content: partialText,

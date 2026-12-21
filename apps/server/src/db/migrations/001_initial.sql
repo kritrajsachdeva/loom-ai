@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
   title TEXT,
-  pinned INTEGER DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS runs (
   planner_source TEXT,
   prompt_versions TEXT,
   final_answer TEXT,
-  degraded INTEGER DEFAULT 0,
+  degraded INTEGER NOT NULL DEFAULT 0,
   total_latency_ms INTEGER,
   status TEXT,
   created_at TEXT NOT NULL
@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS provider_quotas (
   updated_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_conversations_session ON conversations(session_id);
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_runs_conv ON runs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_subtasks_run ON subtasks(run_id);

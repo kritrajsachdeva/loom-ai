@@ -49,47 +49,52 @@ function makeTitleFromMessage(message, attachments = []) {
   return normalized.length > 48 ? `${normalized.slice(0, 48)}...` : normalized;
 }
 
-function createConversation(sessionId, title = "New Chat") {
+async function createConversation(sessionId, title = "New Chat") {
   const db = getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  db.prepare(
-    "INSERT INTO conversations (id, session_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(id, sessionId, title, now, now);
+  await db.query(
+    "INSERT INTO conversations (id, session_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
+    [id, sessionId, title, now, now],
+  );
   return { id, session_id: sessionId, title, created_at: now, updated_at: now };
 }
 
-function listConversations(sessionId) {
+async function listConversations(sessionId) {
   const db = getDb();
-  return db
-    .prepare(
-      `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
-        (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
-       FROM conversations c
-       WHERE c.session_id = ?
-       ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC`,
-    )
-    .all(sessionId);
+  const res = await db.query(
+    `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
+      (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+     FROM conversations c
+     WHERE c.session_id = $1
+     ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC`,
+    [sessionId],
+  );
+  return res.rows;
 }
 
-function listConversationsPaged(sessionId, { limit = 20, offset = 0 } = {}) {
+async function listConversationsPaged(
+  sessionId,
+  { limit = 20, offset = 0 } = {},
+) {
   const db = getDb();
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
   const safeOffset = Math.max(0, Number(offset) || 0);
-  const totalRow = db
-    .prepare("SELECT COUNT(*) AS cnt FROM conversations WHERE session_id = ?")
-    .get(sessionId);
-  const total = Number(totalRow?.cnt || 0);
-  const conversations = db
-    .prepare(
-      `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
-        (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
-       FROM conversations c
-       WHERE c.session_id = ?
-       ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC
-       LIMIT ? OFFSET ?`,
-    )
-    .all(sessionId, safeLimit, safeOffset);
+  const totalRes = await db.query(
+    "SELECT COUNT(*)::int AS cnt FROM conversations WHERE session_id = $1",
+    [sessionId],
+  );
+  const total = Number(totalRes.rows[0]?.cnt || 0);
+  const listRes = await db.query(
+    `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
+      (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+     FROM conversations c
+     WHERE c.session_id = $1
+     ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC
+     LIMIT $2 OFFSET $3`,
+    [sessionId, safeLimit, safeOffset],
+  );
+  const conversations = listRes.rows;
 
   return {
     conversations,
@@ -98,40 +103,41 @@ function listConversationsPaged(sessionId, { limit = 20, offset = 0 } = {}) {
   };
 }
 
-function getConversation(id, sessionId) {
+async function getConversation(id, sessionId) {
   const db = getDb();
-  const conversation = db
-    .prepare("SELECT * FROM conversations WHERE id = ? AND session_id = ?")
-    .get(id, sessionId);
+  const convRes = await db.query(
+    "SELECT * FROM conversations WHERE id = $1 AND session_id = $2",
+    [id, sessionId],
+  );
+  const conversation = convRes.rows[0];
   if (!conversation) return null;
 
-  const messages = db
-    .prepare(
-      `SELECT m.*,
-        r.mode AS run_mode,
-        r.degraded AS run_degraded,
-        r.total_latency_ms AS run_latency_ms,
-        r.status AS run_status,
-        (SELECT COUNT(*) FROM subtasks s WHERE s.run_id = m.run_id) AS subtask_count,
-        (SELECT f.rating FROM feedback f WHERE f.run_id = m.run_id AND f.subtask_id IS NULL ORDER BY f.created_at DESC LIMIT 1) AS rating
-       FROM messages m
-       LEFT JOIN runs r ON r.id = m.run_id
-       WHERE m.conversation_id = ?
-       ORDER BY m.created_at ASC`,
-    )
-    .all(id)
-    .map((m) => ({
-      ...m,
-      attachments: m.attachments_json ? JSON.parse(m.attachments_json) : [],
-    }));
+  const msgRes = await db.query(
+    `SELECT m.*,
+      r.mode AS run_mode,
+      r.degraded AS run_degraded,
+      r.total_latency_ms AS run_latency_ms,
+      r.status AS run_status,
+      (SELECT COUNT(*)::int FROM subtasks s WHERE s.run_id = m.run_id) AS subtask_count,
+      (SELECT f.rating FROM feedback f WHERE f.run_id = m.run_id AND f.subtask_id IS NULL ORDER BY f.created_at DESC LIMIT 1) AS rating
+     FROM messages m
+     LEFT JOIN runs r ON r.id = m.run_id
+     WHERE m.conversation_id = $1
+     ORDER BY m.created_at ASC`,
+    [id],
+  );
 
-  const runs = db
-    .prepare(
-      "SELECT id, mode, planner_source, degraded, total_latency_ms, status, created_at FROM runs WHERE conversation_id = ? ORDER BY created_at ASC",
-    )
-    .all(id);
+  const messages = msgRes.rows.map((m) => ({
+    ...m,
+    attachments: m.attachments_json ? JSON.parse(m.attachments_json) : [],
+  }));
 
-  return { conversation, messages, runs };
+  const runsRes = await db.query(
+    "SELECT id, mode, planner_source, degraded, total_latency_ms, status, created_at FROM runs WHERE conversation_id = $1 ORDER BY created_at ASC",
+    [id],
+  );
+
+  return { conversation, messages, runs: runsRes.rows };
 }
 
 function parseAttachments(raw) {
@@ -144,52 +150,49 @@ function parseAttachments(raw) {
   }
 }
 
-function getRecentHistory(conversationId, limit = 6) {
+async function getRecentHistory(conversationId, limit = 6) {
   const db = getDb();
-  const rows = db
-    .prepare(
-      "SELECT role, content, attachments_json FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?",
-    )
-    .all(conversationId, limit);
-  return rows.reverse().map((r) => ({
+  const res = await db.query(
+    "SELECT role, content, attachments_json FROM messages WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT $2",
+    [conversationId, limit],
+  );
+  return res.rows.reverse().map((r) => ({
     role: r.role,
     content: r.content,
     attachments: parseAttachments(r.attachments_json),
   }));
 }
 
-function getHistoryBeforeLastUserMessage(conversationId, limit = 6) {
+async function getHistoryBeforeLastUserMessage(conversationId, limit = 6) {
   const db = getDb();
-  const lastUser = db
-    .prepare(
-      "SELECT id, created_at FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1",
-    )
-    .get(conversationId);
+  const lastRes = await db.query(
+    "SELECT id, created_at FROM messages WHERE conversation_id = $1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
+    [conversationId],
+  );
+  const lastUser = lastRes.rows[0];
   if (!lastUser) return [];
 
-  const rows = db
-    .prepare(
-      "SELECT role, content, attachments_json FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?",
-    )
-    .all(conversationId, lastUser.created_at, limit);
-  return rows.reverse().map((r) => ({
+  const res = await db.query(
+    "SELECT role, content, attachments_json FROM messages WHERE conversation_id = $1 AND created_at < $2 ORDER BY created_at DESC LIMIT $3",
+    [conversationId, lastUser.created_at, limit],
+  );
+  return res.rows.reverse().map((r) => ({
     role: r.role,
     content: r.content,
     attachments: parseAttachments(r.attachments_json),
   }));
 }
 
-function getLatestConversationAttachments(conversationId) {
+async function getLatestConversationAttachments(conversationId) {
   const db = getDb();
-  const rows = db
-    .prepare(
-      "SELECT attachments_json FROM messages WHERE conversation_id = ? AND role = 'user' AND attachments_json IS NOT NULL ORDER BY created_at DESC LIMIT 5",
-    )
-    .all(conversationId);
+  const res = await db.query(
+    "SELECT attachments_json FROM messages WHERE conversation_id = $1 AND role = 'user' AND attachments_json IS NOT NULL ORDER BY created_at DESC LIMIT 5",
+    [conversationId],
+  );
 
   const seen = new Set();
   const collected = [];
-  for (const row of rows) {
+  for (const row of res.rows) {
     for (const att of parseAttachments(row.attachments_json)) {
       const key = `${att.name}:${att.size || 0}`;
       if (!seen.has(key)) {
@@ -202,36 +205,38 @@ function getLatestConversationAttachments(conversationId) {
   return collected;
 }
 
-function removeTrailingAssistantAfterLastUser(conversationId) {
+async function removeTrailingAssistantAfterLastUser(conversationId) {
   const db = getDb();
-  const lastUser = db
-    .prepare(
-      "SELECT id, created_at FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1",
-    )
-    .get(conversationId);
+  const lastRes = await db.query(
+    "SELECT id, created_at FROM messages WHERE conversation_id = $1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
+    [conversationId],
+  );
+  const lastUser = lastRes.rows[0];
   if (!lastUser) return;
 
-  db.prepare(
-    "DELETE FROM messages WHERE conversation_id = ? AND role = 'assistant' AND created_at >= ?",
-  ).run(conversationId, lastUser.created_at);
+  await db.query(
+    "DELETE FROM messages WHERE conversation_id = $1 AND role = 'assistant' AND created_at >= $2",
+    [conversationId, lastUser.created_at],
+  );
 }
 
-function truncateConversationFromMessage(conversationId, messageId) {
+async function truncateConversationFromMessage(conversationId, messageId) {
   const db = getDb();
-  const target = db
-    .prepare(
-      "SELECT id, created_at FROM messages WHERE id = ? AND conversation_id = ?",
-    )
-    .get(messageId, conversationId);
+  const targetRes = await db.query(
+    "SELECT id, created_at FROM messages WHERE id = $1 AND conversation_id = $2",
+    [messageId, conversationId],
+  );
+  const target = targetRes.rows[0];
   if (!target) return false;
 
-  db.prepare(
-    "DELETE FROM messages WHERE conversation_id = ? AND created_at >= ?",
-  ).run(conversationId, target.created_at);
+  await db.query(
+    "DELETE FROM messages WHERE conversation_id = $1 AND created_at >= $2",
+    [conversationId, target.created_at],
+  );
   return true;
 }
 
-function addMessage({
+async function addMessage({
   conversationId,
   role,
   content,
@@ -246,33 +251,36 @@ function addMessage({
       ? JSON.stringify(attachments)
       : null;
 
-  const tx = db.transaction(() => {
-    db.prepare(
-      "INSERT INTO messages (id, conversation_id, role, content, attachments_json, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, conversationId, role, content, attachmentsJson, runId, now);
+  await db.withTransaction(async (client) => {
+    await client.query(
+      "INSERT INTO messages (id, conversation_id, role, content, attachments_json, run_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [id, conversationId, role, content, attachmentsJson, runId, now],
+    );
 
     if (role === "user") {
-      const conv = db
-        .prepare("SELECT title FROM conversations WHERE id = ?")
-        .get(conversationId);
+      const convRes = await client.query(
+        "SELECT title FROM conversations WHERE id = $1",
+        [conversationId],
+      );
+      const conv = convRes.rows[0];
       if (conv && (!conv.title || conv.title === "New Chat")) {
         const nextTitle = makeTitleFromMessage(content, attachments || []);
         if (nextTitle !== "New Chat") {
-          db.prepare(
-            "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
-          ).run(nextTitle, now, conversationId);
+          await client.query(
+            "UPDATE conversations SET title = $1, updated_at = $2 WHERE id = $3",
+            [nextTitle, now, conversationId],
+          );
           return;
         }
       }
     }
 
-    db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(
-      now,
-      conversationId,
+    await client.query(
+      "UPDATE conversations SET updated_at = $1 WHERE id = $2",
+      [now, conversationId],
     );
   });
 
-  tx();
   return {
     id,
     conversation_id: conversationId,
@@ -283,49 +291,52 @@ function addMessage({
   };
 }
 
-function updateConversation(id, sessionId, { title, pinned }) {
+async function updateConversation(id, sessionId, { title, pinned }) {
   const db = getDb();
-  const existing = db
-    .prepare("SELECT * FROM conversations WHERE id = ? AND session_id = ?")
-    .get(id, sessionId);
+  const existingRes = await db.query(
+    "SELECT * FROM conversations WHERE id = $1 AND session_id = $2",
+    [id, sessionId],
+  );
+  const existing = existingRes.rows[0];
   if (!existing) return null;
 
   const now = new Date().toISOString();
   const nextTitle = title != null ? title.trim() : existing.title;
   const nextPinned = pinned != null ? (pinned ? 1 : 0) : existing.pinned || 0;
 
-  db.prepare(
-    "UPDATE conversations SET title = ?, pinned = ?, updated_at = ? WHERE id = ? AND session_id = ?",
-  ).run(nextTitle, nextPinned, now, id, sessionId);
-  return db.prepare("SELECT * FROM conversations WHERE id = ?").get(id);
+  const updated = await db.query(
+    "UPDATE conversations SET title = $1, pinned = $2, updated_at = $3 WHERE id = $4 AND session_id = $5 RETURNING *",
+    [nextTitle, nextPinned, now, id, sessionId],
+  );
+  return updated.rows[0];
 }
 
-function renameConversation(id, sessionId, title) {
+async function renameConversation(id, sessionId, title) {
   return updateConversation(id, sessionId, { title });
 }
 
-function deleteConversation(id, sessionId) {
+async function deleteConversation(id, sessionId) {
   const db = getDb();
-  const existing = db
-    .prepare("SELECT id FROM conversations WHERE id = ? AND session_id = ?")
-    .get(id, sessionId);
-  if (!existing) return false;
+  const existingRes = await db.query(
+    "SELECT id FROM conversations WHERE id = $1 AND session_id = $2",
+    [id, sessionId],
+  );
+  if (!existingRes.rows[0]) return false;
 
-  const tx = db.transaction(() => {
-    const runIds = db
-      .prepare("SELECT id FROM runs WHERE conversation_id = ?")
-      .all(id)
-      .map((r) => r.id);
-    for (const runId of runIds) {
-      db.prepare("DELETE FROM feedback WHERE run_id = ?").run(runId);
-      db.prepare("DELETE FROM subtasks WHERE run_id = ?").run(runId);
+  await db.withTransaction(async (client) => {
+    const runRes = await client.query(
+      "SELECT id FROM runs WHERE conversation_id = $1",
+      [id],
+    );
+    for (const r of runRes.rows) {
+      await client.query("DELETE FROM feedback WHERE run_id = $1", [r.id]);
+      await client.query("DELETE FROM subtasks WHERE run_id = $1", [r.id]);
     }
-    db.prepare("DELETE FROM runs WHERE conversation_id = ?").run(id);
-    db.prepare("DELETE FROM messages WHERE conversation_id = ?").run(id);
-    db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+    await client.query("DELETE FROM runs WHERE conversation_id = $1", [id]);
+    await client.query("DELETE FROM messages WHERE conversation_id = $1", [id]);
+    await client.query("DELETE FROM conversations WHERE id = $1", [id]);
   });
 
-  tx();
   return true;
 }
 

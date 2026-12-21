@@ -1,71 +1,227 @@
 const fs = require("fs");
 const path = require("path");
-const Database = require("better-sqlite3");
-const { validateEnv } = require("../config/env");
+const { Pool } = require("pg");
+const { validateEnv, REPO_ROOT } = require("../config/env");
 const { logger } = require("../utils/logger");
 
-let dbInstance = null;
+let poolInstance = null;
+let readyPromise = null;
+let dbApi = null;
+
+function createMemoryPool(dataDir = null) {
+  const { PGlite } = require("@electric-sql/pglite");
+  const pgLite = dataDir ? new PGlite(dataDir) : new PGlite();
+  let queue = Promise.resolve();
+
+  const runExclusive = (fn) => {
+    const next = queue.then(fn, fn);
+    queue = next.catch(() => {});
+    return next;
+  };
+
+  return {
+    isMemory: true,
+    async query(text, params = []) {
+      await pgLite.waitReady;
+      return pgLite.query(text, params);
+    },
+    async exec(sql) {
+      await pgLite.waitReady;
+      return pgLite.exec(sql);
+    },
+    async connect() {
+      await pgLite.waitReady;
+      let releaseLock;
+      const acquired = new Promise((resolve) => {
+        releaseLock = resolve;
+      });
+      const prev = queue;
+      queue = queue.then(() => acquired);
+      await prev;
+
+      return {
+        async query(text, params = []) {
+          return pgLite.query(text, params);
+        },
+        async exec(sql) {
+          return pgLite.exec(sql);
+        },
+        release() {
+          releaseLock?.();
+        },
+      };
+    },
+    async end() {
+      await runExclusive(async () => {
+        await pgLite.waitReady;
+        await pgLite.close();
+      });
+    },
+  };
+}
+
+function createPgPool(databaseUrl) {
+  const isLocal = /localhost|127\.0\.0\.1/i.test(databaseUrl);
+  const hasExplicitSsl = /sslmode=/i.test(databaseUrl);
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    ...(!isLocal && !hasExplicitSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  });
+
+  return {
+    isMemory: false,
+    query: (text, params = []) => pool.query(text, params),
+    exec: (sql) => pool.query(sql),
+    connect: () => pool.connect(),
+    end: () => pool.end(),
+  };
+}
+
+async function runMigrations(pool) {
+  const migrationsDir = path.join(__dirname, "migrations");
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )`,
+  );
+
+  const appliedRes = await pool.query(
+    "SELECT version FROM schema_migrations",
+  );
+  const applied = new Set(appliedRes.rows.map((r) => r.version));
+
+  for (const file of files) {
+    if (applied.has(file)) continue;
+    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (typeof client.exec === "function") {
+        await client.exec(sql);
+      } else {
+        await client.query(sql);
+      }
+      await client.query(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
+        [file, new Date().toISOString()],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+function buildDbApi(pool) {
+  return {
+    async query(text, params = []) {
+      await readyPromise;
+      return pool.query(text, params);
+    },
+    async withTransaction(fn) {
+      await readyPromise;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await fn(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    ready: () => readyPromise,
+  };
+}
 
 /**
- * Initializes the SQLite database connection and applies schema.sql idempotently.
- * @param {string} [customPath] - Optional override path (useful for unit tests).
- * @returns {import('better-sqlite3').Database}
+ * Initializes PostgreSQL (Neon/Postgres via DATABASE_URL) or in-memory PGlite for unit tests.
  */
-function initDatabase(customPath) {
-  const dbPath = customPath || validateEnv().DATABASE_PATH;
+function initDatabase(customTarget) {
+  const env = validateEnv();
+  const target = customTarget ?? env.DATABASE_URL;
 
-  if (dbPath !== ":memory:") {
-    const dir = path.dirname(dbPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+  let pool;
+  let label;
+  if (target && typeof target === "object" && typeof target.query === "function") {
+    pool = target;
+    label = "custom pool";
+  } else if (
+    target === ":memory:" ||
+    (!target && process.env.NODE_ENV === "test")
+  ) {
+    pool = createMemoryPool();
+    label = "in-memory Postgres (PGlite)";
+  } else if (typeof target === "string" && /^postgres(ql)?:\/\//i.test(target)) {
+    pool = createPgPool(target);
+    label = "Postgres pool";
+  } else {
+    const localPgDir = path.join(REPO_ROOT, "data/loom-pg");
+    if (!fs.existsSync(localPgDir)) {
+      fs.mkdirSync(localPgDir, { recursive: true });
+    }
+    pool = createMemoryPool(localPgDir);
+    label = `local PGlite (${localPgDir})`;
+    if (process.env.NODE_ENV !== "test") {
+      logger.warn(
+        "DATABASE_URL is not set; using local PGlite storage for development.",
+      );
     }
   }
 
-  const db = new Database(dbPath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
+  poolInstance = pool;
+  readyPromise = runMigrations(pool);
+  dbApi = buildDbApi(pool);
 
-  const schemaSql = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
-  db.exec(schemaSql);
-
-  const msgColumns = db
-    .prepare("PRAGMA table_info(messages)")
-    .all()
-    .map((c) => c.name);
-  if (!msgColumns.includes("attachments_json")) {
-    db.exec("ALTER TABLE messages ADD COLUMN attachments_json TEXT");
-  }
-  const convColumns = db
-    .prepare("PRAGMA table_info(conversations)")
-    .all()
-    .map((c) => c.name);
-  if (!convColumns.includes("pinned")) {
-    db.exec("ALTER TABLE conversations ADD COLUMN pinned INTEGER DEFAULT 0");
-  }
-
-  dbInstance = db;
   if (process.env.NODE_ENV !== "test") {
-    logger.info(`SQLite database ready at ${dbPath}`);
+    readyPromise
+      .then(() => logger.info(`Database ready (${label})`))
+      .catch((err) => logger.error("Database migration failed:", err.message));
   }
-  return dbInstance;
+
+  return readyPromise;
 }
 
 function getDb() {
-  if (!dbInstance) {
-    return initDatabase();
+  if (!dbApi) {
+    initDatabase();
   }
-  return dbInstance;
+  return dbApi;
 }
 
-function closeDb() {
-  if (dbInstance) {
-    dbInstance.close();
-    dbInstance = null;
+function hasActiveDb() {
+  return Boolean(dbApi);
+}
+
+async function closeDb() {
+  if (readyPromise) {
+    await readyPromise.catch(() => {});
+  }
+  if (poolInstance) {
+    const toClose = poolInstance;
+    poolInstance = null;
+    dbApi = null;
+    readyPromise = null;
+    await toClose.end();
   }
 }
 
 module.exports = {
   initDatabase,
   getDb,
+  hasActiveDb,
   closeDb,
+  createMemoryPool,
 };

@@ -8,18 +8,19 @@ This file is the **how**. `SPEC.md` is the **what**. If a request conflicts with
 
 **Loom AI app**
 - Frontend: React 18 + Vite + Tailwind CSS, plain JavaScript/JSX (no TypeScript)
-- Backend: Node.js 20+, Express, `better-sqlite3`
+- Backend: Node.js 20+, Express, PostgreSQL (`pg`)
+- Auth (per `ACCOUNTS.md`): Firebase Auth verified via `jose` against Google public JWKS keys
 - Orchestration: **plain async functions** in `orchestrator/`. LangGraph is not used, because the number of parallel sub-tasks changes per prompt.
 - Providers: Groq, OpenRouter, Gemini, NVIDIA NIM (and optionally Cloudflare Workers AI) behind one provider layer, via native `fetch` (no provider SDKs, to keep the abstraction thin). Roster and rules are in §5.
 - Deploy: web on Vercel, server on Render or Railway
 
 **Allowed dependencies** (anything else needs a written reason in the PR/commit):
-- Server: `express`, `cors`, `helmet`, `express-rate-limit`, `better-sqlite3`, `zod`, `dotenv`, `p-limit`, `multer`, `pdf-parse`, `mammoth`, `pdfkit` (added for universal file/document attachment extraction and PDF creation)
-- Web: `react`, `react-dom`, `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `katex`, `react-syntax-highlighter`, `lucide-react`, `tailwindcss`
-- Dev: `vite`, `vitest`, `eslint`, `prettier`, `concurrently`
+- Server: `express`, `cors`, `helmet`, `express-rate-limit`, `pg`, `jose`, `zod`, `dotenv`, `p-limit`, `multer`, `pdf-parse`, `mammoth`, `pdfkit` (added for Neon Postgres, Firebase Auth JWT verification via Google public keys, universal file/document attachment extraction, and PDF creation)
+- Web: `react`, `react-dom`, `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `katex`, `react-syntax-highlighter`, `lucide-react`, `tailwindcss`, `firebase` (Firebase Auth Web SDK added in A4)
+- Dev: `vite`, `vitest`, `@electric-sql/pglite` (in-memory Postgres for unit tests, never Neon), `eslint`, `prettier`, `concurrently`
 - Only after TRAINING.md Track A is done: `@huggingface/transformers` (for the router classifier in Node)
 
-**Do not add:** TypeScript, Redux/Zustand, another database, auth, provider SDKs, LangGraph/LangChain.
+**Do not add:** TypeScript, Redux/Zustand, SQLite/other databases, custom password storage, provider SDKs, LangGraph/LangChain.
 
 ## 2. Folder structure
 

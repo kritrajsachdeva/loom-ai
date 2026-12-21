@@ -1,85 +1,84 @@
 const crypto = require("crypto");
 const { getDb } = require("../db/db");
 
-function saveRun(runData) {
+async function saveRun(runData) {
   const db = getDb();
   const now = new Date().toISOString();
 
-  const tx = db.transaction(() => {
-    db.prepare(
+  await db.withTransaction(async (client) => {
+    await client.query(
       `INSERT INTO runs (
         id, conversation_id, user_message, mode, plan_json, planner_source,
         prompt_versions, final_answer, degraded, total_latency_ms, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      runData.runId,
-      runData.conversationId,
-      runData.userMessage,
-      runData.mode,
-      JSON.stringify(runData.plan || {}),
-      runData.plannerSource || "llm",
-      JSON.stringify(runData.promptVersions || {}),
-      runData.finalAnswer || "",
-      runData.degraded ? 1 : 0,
-      runData.totalLatencyMs ?? 0,
-      runData.status || "done",
-      now,
-    );
-
-    const insertSubtask = db.prepare(
-      `INSERT INTO subtasks (
-        id, run_id, local_id, task_type, prompt, depends_on,
-        provider, model, output, status, error, tokens_in, tokens_out, latency_ms, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        runData.runId,
+        runData.conversationId,
+        runData.userMessage,
+        runData.mode,
+        JSON.stringify(runData.plan || {}),
+        runData.plannerSource || "llm",
+        JSON.stringify(runData.promptVersions || {}),
+        runData.finalAnswer || "",
+        runData.degraded ? 1 : 0,
+        runData.totalLatencyMs ?? 0,
+        runData.status || "done",
+        now,
+      ],
     );
 
     for (const s of runData.subtasks || []) {
-      insertSubtask.run(
-        crypto.randomUUID(),
-        runData.runId,
-        s.localId,
-        s.taskType,
-        s.prompt,
-        JSON.stringify(s.dependsOn || []),
-        s.provider || null,
-        s.model || null,
-        s.output || null,
-        s.status || "done",
-        s.error || null,
-        s.tokensIn ?? null,
-        s.tokensOut ?? null,
-        s.latencyMs ?? 0,
-        now,
+      await client.query(
+        `INSERT INTO subtasks (
+          id, run_id, local_id, task_type, prompt, depends_on,
+          provider, model, output, status, error, tokens_in, tokens_out, latency_ms, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [
+          crypto.randomUUID(),
+          runData.runId,
+          s.localId,
+          s.taskType,
+          s.prompt,
+          JSON.stringify(s.dependsOn || []),
+          s.provider || null,
+          s.model || null,
+          s.output || null,
+          s.status || "done",
+          s.error || null,
+          s.tokensIn ?? null,
+          s.tokensOut ?? null,
+          s.latencyMs ?? 0,
+          now,
+        ],
       );
     }
   });
-
-  tx();
 }
 
-function getRunTrace(runId, sessionId) {
+async function getRunTrace(runId, sessionId) {
   const db = getDb();
-  const run = db
-    .prepare(
-      `SELECT r.* FROM runs r
-       JOIN conversations c ON c.id = r.conversation_id
-       WHERE r.id = ? AND c.session_id = ?`,
-    )
-    .get(runId, sessionId);
-
+  const runRes = await db.query(
+    `SELECT r.* FROM runs r
+     JOIN conversations c ON c.id = r.conversation_id
+     WHERE r.id = $1 AND c.session_id = $2`,
+    [runId, sessionId],
+  );
+  const run = runRes.rows[0];
   if (!run) return null;
 
-  const subtasks = db
-    .prepare("SELECT * FROM subtasks WHERE run_id = ? ORDER BY rowid ASC")
-    .all(runId)
-    .map((row) => ({
-      ...row,
-      depends_on: row.depends_on ? JSON.parse(row.depends_on) : [],
-    }));
+  const subRes = await db.query(
+    "SELECT * FROM subtasks WHERE run_id = $1 ORDER BY created_at ASC, local_id ASC",
+    [runId],
+  );
+  const subtasks = subRes.rows.map((row) => ({
+    ...row,
+    depends_on: row.depends_on ? JSON.parse(row.depends_on) : [],
+  }));
 
-  const feedback = db
-    .prepare("SELECT * FROM feedback WHERE run_id = ? ORDER BY created_at DESC")
-    .all(runId);
+  const fbRes = await db.query(
+    "SELECT * FROM feedback WHERE run_id = $1 ORDER BY created_at DESC",
+    [runId],
+  );
 
   return {
     ...run,
@@ -87,7 +86,7 @@ function getRunTrace(runId, sessionId) {
     prompt_versions: run.prompt_versions ? JSON.parse(run.prompt_versions) : {},
     degraded: Boolean(run.degraded),
     subtasks,
-    feedback,
+    feedback: fbRes.rows,
   };
 }
 

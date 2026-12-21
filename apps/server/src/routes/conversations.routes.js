@@ -37,7 +37,7 @@ router.get(
   asyncWrap(async (req, res) => {
     const limit = req.query.limit != null ? Number(req.query.limit) : 25;
     const offset = req.query.offset != null ? Number(req.query.offset) : 0;
-    const data = listConversationsPaged(req.sessionId, { limit, offset });
+    const data = await listConversationsPaged(req.sessionId, { limit, offset });
     res.json({ success: true, data });
   }),
 );
@@ -51,7 +51,7 @@ router.post(
         .status(400)
         .json({ success: false, error: "Invalid conversation payload." });
     }
-    const conversation = createConversation(
+    const conversation = await createConversation(
       req.sessionId,
       parsed.data.title || "New Chat",
     );
@@ -62,7 +62,7 @@ router.post(
 router.get(
   "/:id",
   asyncWrap(async (req, res) => {
-    const data = getConversation(req.params.id, req.sessionId);
+    const data = await getConversation(req.params.id, req.sessionId);
     if (!data) {
       return res
         .status(404)
@@ -82,7 +82,7 @@ router.patch(
         error: parsed.error.issues[0]?.message || "Invalid update payload.",
       });
     }
-    const conversation = updateConversation(
+    const conversation = await updateConversation(
       req.params.id,
       req.sessionId,
       parsed.data,
@@ -99,7 +99,7 @@ router.patch(
 router.delete(
   "/:id",
   asyncWrap(async (req, res) => {
-    const deleted = deleteConversation(req.params.id, req.sessionId);
+    const deleted = await deleteConversation(req.params.id, req.sessionId);
     if (!deleted) {
       return res
         .status(404)

@@ -3,6 +3,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const { validateEnv } = require("./config/env");
 const { initDatabase } = require("./db/db");
+const { limiter } = require("./providers/limiter");
 const { logger } = require("./utils/logger");
 const { errorHandler } = require("./middleware/error-handler");
 
@@ -13,11 +14,13 @@ const runsRoutes = require("./routes/runs.routes");
 const feedbackRoutes = require("./routes/feedback.routes");
 const filesRoutes = require("./routes/files.routes");
 
-function createApp({ dbPath } = {}) {
+function createApp({ dbPath, databaseUrl } = {}) {
   const env = validateEnv();
-  initDatabase(dbPath);
+  const dbReady = initDatabase(databaseUrl ?? dbPath);
+  const ready = dbReady.then(() => limiter.ensureHydrated());
 
   const app = express();
+  app.ready = ready;
   const isProd = process.env.NODE_ENV === "production";
   app.use(
     helmet({
@@ -51,9 +54,16 @@ function createApp({ dbPath } = {}) {
 if (require.main === module) {
   const env = validateEnv();
   const app = createApp();
-  app.listen(env.PORT, () => {
-    logger.info(`Loom AI v2 server listening on port ${env.PORT}`);
-  });
+  app.ready
+    .then(() => {
+      app.listen(env.PORT, () => {
+        logger.info(`Loom AI v2 server listening on port ${env.PORT}`);
+      });
+    })
+    .catch((err) => {
+      logger.error("Server failed to initialize:", err.message);
+      process.exit(1);
+    });
 }
 
 module.exports = { createApp };

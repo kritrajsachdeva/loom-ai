@@ -10,7 +10,7 @@ router.use(requireSession);
 router.get(
   "/:id",
   asyncWrap(async (req, res) => {
-    const run = getRunTrace(req.params.id, req.sessionId);
+    const run = await getRunTrace(req.params.id, req.sessionId);
     if (!run) {
       return res
         .status(404)

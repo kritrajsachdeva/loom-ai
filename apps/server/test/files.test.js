@@ -16,6 +16,7 @@ describe("files extraction endpoint and header quota tracking", () => {
 
     const { createApp } = require("../src/app");
     const app = createApp({ dbPath: ":memory:" });
+    await app.ready;
     await new Promise((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
         baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -30,7 +31,7 @@ describe("files extraction endpoint and header quota tracking", () => {
       server = null;
     }
     const { closeDb } = require("../src/db/db");
-    closeDb();
+    await closeDb();
   });
 
   it("extracts markdown and xml files via /api/files/extract", async () => {
