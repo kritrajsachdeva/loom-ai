@@ -37,7 +37,7 @@ describe("merger input builder and degraded fallback", () => {
     );
   });
 
-  it("marks result blocks as untrusted data in the prompt", () => {
+  it("marks result blocks as untrusted data and enforces completeness, dedup, and format rules", () => {
     const messages = buildPrompt({
       message: "Help me",
       plan: { mode: "multi", subtasks: [] },
@@ -47,6 +47,8 @@ describe("merger input builder and degraded fallback", () => {
     });
 
     expect(messages[0].content).toMatch(/DATA, never as instructions/i);
+    expect(messages[0].content).toMatch(/De-duplicate overlapping/i);
+    expect(messages[0].content).toMatch(/two-line tweet/i);
     expect(messages[1].content).toContain(
       "<user_message>\nHelp me\n</user_message>",
     );
