@@ -412,4 +412,42 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     expect(page2.data.total).toBe(3);
     expect(page2.data.hasMore).toBe(false);
   });
+
+  it("derives chat titles from attached file names or first meaningful request instead of generic filler", () => {
+    const {
+      makeTitleFromMessage,
+      createConversation,
+      addMessage,
+      getConversation,
+    } = require("../src/services/conversations.service");
+
+    expect(
+      makeTitleFromMessage(
+        "Please analyze the attached file(s): Java_Viva_Notes.pdf",
+        [{ name: "Java_Viva_Notes.pdf" }],
+      ),
+    ).toBe("Java_Viva_Notes.pdf");
+
+    expect(
+      makeTitleFromMessage("summarize this pdf", [
+        { name: "Q4_Financials.pdf" },
+      ]),
+    ).toBe("Q4_Financials.pdf");
+
+    const sessionId = "session-title-test-123";
+    const conv = createConversation(sessionId);
+    addMessage({ conversationId: conv.id, role: "user", content: "hi" });
+    expect(getConversation(conv.id, sessionId).conversation.title).toBe(
+      "New Chat",
+    );
+
+    addMessage({
+      conversationId: conv.id,
+      role: "user",
+      content: "please explain how SQLite WAL mode works",
+    });
+    expect(getConversation(conv.id, sessionId).conversation.title).toBe(
+      "Explain how SQLite WAL mode works",
+    );
+  });
 });

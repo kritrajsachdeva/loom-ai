@@ -1,12 +1,52 @@
 const crypto = require("crypto");
 const { getDb } = require("../db/db");
 
-function makeTitleFromMessage(message) {
+const TRIVIAL_GREETING_RE =
+  /^(hi|hii+|hello|hey|yo|sup|ok|okay|thanks|thank you|bye|gm|good morning|good evening)[!?. ]*$/i;
+const GENERIC_FILE_PROMPT_RE =
+  /^(?:please\s+)?(?:analyze|summarise|summarize|read|review|explain|check|inspect|parse|convert|create\s+a?\s*pdf(?:\s+of)?)\s+(?:the\s+)?(?:attached\s+files?(?:\s*:\s*.+)?|(?:this|these)\s*(?:files?|documents?|pdfs?|images?)?[!?. ]*)$/i;
+
+function formatTitleFromFiles(attachments = []) {
+  const names = (attachments || [])
+    .map((a) => String(a?.name || "").trim())
+    .filter(Boolean);
+  if (names.length === 0) return null;
+  const joined =
+    names.length === 1 ? names[0] : `${names[0]} (+${names.length - 1} more)`;
+  return joined.length > 48 ? `${joined.slice(0, 48)}...` : joined;
+}
+
+function makeTitleFromMessage(message, attachments = []) {
   const cleaned = String(message || "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned) return "New Chat";
-  return cleaned.length > 48 ? `${cleaned.slice(0, 48)}...` : cleaned;
+
+  if (
+    Array.isArray(attachments) &&
+    attachments.length > 0 &&
+    (!cleaned || GENERIC_FILE_PROMPT_RE.test(cleaned))
+  ) {
+    return formatTitleFromFiles(attachments) || "New Chat";
+  }
+
+  const attachedMatch = cleaned.match(
+    /^please analyze the attached file\(s\):\s*(.+)$/i,
+  );
+  if (attachedMatch) {
+    const rawNames = attachedMatch[1].trim();
+    return rawNames.length > 48 ? `${rawNames.slice(0, 48)}...` : rawNames;
+  }
+
+  if (!cleaned || TRIVIAL_GREETING_RE.test(cleaned)) {
+    return "New Chat";
+  }
+
+  const stripped = cleaned
+    .replace(/^(?:please|can you|could you|would you)\s+/i, "")
+    .trim();
+  const candidate = stripped || cleaned;
+  const normalized = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+  return normalized.length > 48 ? `${normalized.slice(0, 48)}...` : normalized;
 }
 
 function createConversation(sessionId, title = "New Chat") {
@@ -216,10 +256,13 @@ function addMessage({
         .prepare("SELECT title FROM conversations WHERE id = ?")
         .get(conversationId);
       if (conv && (!conv.title || conv.title === "New Chat")) {
-        db.prepare(
-          "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
-        ).run(makeTitleFromMessage(content), now, conversationId);
-        return;
+        const nextTitle = makeTitleFromMessage(content, attachments || []);
+        if (nextTitle !== "New Chat") {
+          db.prepare(
+            "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+          ).run(nextTitle, now, conversationId);
+          return;
+        }
       }
     }
 
@@ -287,6 +330,7 @@ function deleteConversation(id, sessionId) {
 }
 
 module.exports = {
+  makeTitleFromMessage,
   createConversation,
   listConversations,
   listConversationsPaged,
