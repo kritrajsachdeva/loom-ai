@@ -34,7 +34,7 @@ async function main() {
     const run = await runPipeline({
       message: item.text,
       conversationId: `smoke-${item.name}`,
-      sessionId: "smoke-session",
+      userId: "smoke-user",
       emit: (type, data) => {
         if (type !== "token") events.push({ type, data });
       },

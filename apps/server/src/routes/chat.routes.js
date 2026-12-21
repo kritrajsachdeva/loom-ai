@@ -1,10 +1,10 @@
 const express = require("express");
 const { z } = require("zod");
 const { validateEnv } = require("../config/env");
-const { requireSession } = require("../middleware/session");
+const { requireAuth } = require("../middleware/auth");
 const {
   chatIpLimiter,
-  chatSessionLimiter,
+  chatUserLimiter,
 } = require("../middleware/rate-limit");
 const { asyncWrap } = require("../middleware/async-wrap");
 const { runPipeline } = require("../orchestrator/run-pipeline");
@@ -60,9 +60,9 @@ function getChatSchema(maxInputChars) {
 
 router.post(
   "/",
-  requireSession,
+  requireAuth,
   chatIpLimiter,
-  chatSessionLimiter,
+  chatUserLimiter,
   asyncWrap(async (req, res) => {
     const env = validateEnv();
     const parsed = getChatSchema(env.MAX_INPUT_CHARS).safeParse(req.body);
@@ -84,14 +84,14 @@ router.post(
     let conversationId = requestedConvId;
 
     if (conversationId) {
-      const existing = await getConversation(conversationId, req.sessionId);
+      const existing = await getConversation(conversationId, req.userId);
       if (!existing) {
         return res
           .status(404)
           .json({ success: false, error: "Conversation not found." });
       }
     } else {
-      const created = await createConversation(req.sessionId);
+      const created = await createConversation(req.userId);
       conversationId = created.id;
     }
 
@@ -179,7 +179,7 @@ router.post(
       const runResult = await runPipeline({
         message,
         conversationId,
-        sessionId: req.sessionId,
+        userId: req.userId,
         history,
         attachments: effectiveAttachments,
         customInstructions,

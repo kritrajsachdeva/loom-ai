@@ -84,6 +84,13 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
       delete require.cache[require.resolve(mod)];
     }
 
+    const { setTokenVerifier } = require("../src/middleware/auth");
+    setTokenVerifier(async (token) => ({
+      userId: token,
+      email: `${token}@example.com`,
+      name: token,
+    }));
+
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-test-"));
     const { createApp } = require("../src/app");
     const app = createApp({ dbPath: ":memory:" });
@@ -98,6 +105,8 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
   });
 
   afterEach(async () => {
+    const { setTokenVerifier } = require("../src/middleware/auth");
+    setTokenVerifier(null);
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;
@@ -113,7 +122,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
   it("serves health, streams /api/chat SSE, persists trace, saves feedback, and exports JSONL", async () => {
     const headers = {
       "Content-Type": "application/json",
-      "X-Session-Id": "session-test-1234",
+      Authorization: "Bearer user-test-1234",
     };
 
     const healthRes = await fetch(`${baseUrl}/api/health`);
@@ -268,7 +277,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
 
     const headers = {
       "Content-Type": "application/json",
-      "X-Session-Id": "session-stop-test-1234",
+      Authorization: "Bearer user-stop-test-1234",
     };
 
     const ac = new AbortController();
@@ -317,14 +326,14 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     const {
       createConversation,
     } = require("../src/services/conversations.service");
-    const sessionId = "session-pin-test-12345";
-    const olderConv = await createConversation(sessionId, "Older Pinned");
+    const userId = "user-pin-test-12345";
+    const olderConv = await createConversation(userId, "Older Pinned");
     await new Promise((r) => setTimeout(r, 15));
-    const newerConv = await createConversation(sessionId, "Newer Regular");
+    const newerConv = await createConversation(userId, "Newer Regular");
 
     const headers = {
       "Content-Type": "application/json",
-      "X-Session-Id": sessionId,
+      Authorization: `Bearer ${userId}`,
     };
 
     const patchRes = await fetch(
@@ -365,7 +374,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
 
     const headers = {
       "Content-Type": "application/json",
-      "X-Session-Id": "session-pdf-artifact-123",
+      Authorization: "Bearer user-pdf-artifact-123",
     };
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
@@ -388,12 +397,12 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     const {
       createConversation,
     } = require("../src/services/conversations.service");
-    const sessionId = "session-paging-test-123";
-    await createConversation(sessionId, "Chat 1");
-    await createConversation(sessionId, "Chat 2");
-    await createConversation(sessionId, "Chat 3");
+    const userId = "user-paging-test-123";
+    await createConversation(userId, "Chat 1");
+    await createConversation(userId, "Chat 2");
+    await createConversation(userId, "Chat 3");
 
-    const headers = { "X-Session-Id": sessionId };
+    const headers = { Authorization: `Bearer ${userId}` };
     const page1Res = await fetch(
       `${baseUrl}/api/conversations?limit=2&offset=0`,
       { headers },

@@ -49,50 +49,47 @@ function makeTitleFromMessage(message, attachments = []) {
   return normalized.length > 48 ? `${normalized.slice(0, 48)}...` : normalized;
 }
 
-async function createConversation(sessionId, title = "New Chat") {
+async function createConversation(userId, title = "New Chat") {
   const db = getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   await db.query(
-    "INSERT INTO conversations (id, session_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
-    [id, sessionId, title, now, now],
+    "INSERT INTO conversations (id, user_id, title, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
+    [id, userId, title, now, now],
   );
-  return { id, session_id: sessionId, title, created_at: now, updated_at: now };
+  return { id, user_id: userId, title, created_at: now, updated_at: now };
 }
 
-async function listConversations(sessionId) {
+async function listConversations(userId) {
   const db = getDb();
   const res = await db.query(
-    `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
+    `SELECT c.id, c.user_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
       (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
      FROM conversations c
-     WHERE c.session_id = $1
+     WHERE c.user_id = $1
      ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC`,
-    [sessionId],
+    [userId],
   );
   return res.rows;
 }
 
-async function listConversationsPaged(
-  sessionId,
-  { limit = 20, offset = 0 } = {},
-) {
+async function listConversationsPaged(userId, { limit = 20, offset = 0 } = {}) {
   const db = getDb();
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
   const safeOffset = Math.max(0, Number(offset) || 0);
   const totalRes = await db.query(
-    "SELECT COUNT(*)::int AS cnt FROM conversations WHERE session_id = $1",
-    [sessionId],
+    "SELECT COUNT(*)::int AS cnt FROM conversations WHERE user_id = $1",
+    [userId],
   );
   const total = Number(totalRes.rows[0]?.cnt || 0);
   const listRes = await db.query(
-    `SELECT c.id, c.session_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
+    `SELECT c.id, c.user_id, c.title, COALESCE(c.pinned, 0) AS pinned, c.created_at, c.updated_at,
       (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
      FROM conversations c
-     WHERE c.session_id = $1
+     WHERE c.user_id = $1
      ORDER BY COALESCE(c.pinned, 0) DESC, c.updated_at DESC
      LIMIT $2 OFFSET $3`,
-    [sessionId, safeLimit, safeOffset],
+    [userId, safeLimit, safeOffset],
   );
   const conversations = listRes.rows;
 
@@ -103,11 +100,11 @@ async function listConversationsPaged(
   };
 }
 
-async function getConversation(id, sessionId) {
+async function getConversation(id, userId) {
   const db = getDb();
   const convRes = await db.query(
-    "SELECT * FROM conversations WHERE id = $1 AND session_id = $2",
-    [id, sessionId],
+    "SELECT * FROM conversations WHERE id = $1 AND user_id = $2",
+    [id, userId],
   );
   const conversation = convRes.rows[0];
   if (!conversation) return null;
@@ -291,11 +288,11 @@ async function addMessage({
   };
 }
 
-async function updateConversation(id, sessionId, { title, pinned }) {
+async function updateConversation(id, userId, { title, pinned }) {
   const db = getDb();
   const existingRes = await db.query(
-    "SELECT * FROM conversations WHERE id = $1 AND session_id = $2",
-    [id, sessionId],
+    "SELECT * FROM conversations WHERE id = $1 AND user_id = $2",
+    [id, userId],
   );
   const existing = existingRes.rows[0];
   if (!existing) return null;
@@ -305,21 +302,21 @@ async function updateConversation(id, sessionId, { title, pinned }) {
   const nextPinned = pinned != null ? (pinned ? 1 : 0) : existing.pinned || 0;
 
   const updated = await db.query(
-    "UPDATE conversations SET title = $1, pinned = $2, updated_at = $3 WHERE id = $4 AND session_id = $5 RETURNING *",
-    [nextTitle, nextPinned, now, id, sessionId],
+    "UPDATE conversations SET title = $1, pinned = $2, updated_at = $3 WHERE id = $4 AND user_id = $5 RETURNING *",
+    [nextTitle, nextPinned, now, id, userId],
   );
   return updated.rows[0];
 }
 
-async function renameConversation(id, sessionId, title) {
-  return updateConversation(id, sessionId, { title });
+async function renameConversation(id, userId, title) {
+  return updateConversation(id, userId, { title });
 }
 
-async function deleteConversation(id, sessionId) {
+async function deleteConversation(id, userId) {
   const db = getDb();
   const existingRes = await db.query(
-    "SELECT id FROM conversations WHERE id = $1 AND session_id = $2",
-    [id, sessionId],
+    "SELECT id FROM conversations WHERE id = $1 AND user_id = $2",
+    [id, userId],
   );
   if (!existingRes.rows[0]) return false;
 

@@ -1,6 +1,6 @@
 const express = require("express");
 const { z } = require("zod");
-const { requireSession } = require("../middleware/session");
+const { requireAuth } = require("../middleware/auth");
 const { asyncWrap } = require("../middleware/async-wrap");
 const { saveFeedback } = require("../services/feedback.service");
 
@@ -13,7 +13,7 @@ const feedbackSchema = z.object({
   comment: z.string().trim().max(500).optional(),
 });
 
-router.use(requireSession);
+router.use(requireAuth);
 
 router.post(
   "/",
@@ -28,7 +28,7 @@ router.post(
 
     const record = await saveFeedback({
       ...parsed.data,
-      sessionId: req.sessionId,
+      userId: req.userId,
     });
 
     if (!record) {

@@ -6,14 +6,14 @@ async function saveFeedback({
   subtaskId = null,
   rating,
   comment = null,
-  sessionId,
+  userId,
 }) {
   const db = getDb();
   const runRes = await db.query(
     `SELECT r.id FROM runs r
      JOIN conversations c ON c.id = r.conversation_id
-     WHERE r.id = $1 AND c.session_id = $2`,
-    [runId, sessionId],
+     WHERE r.id = $1 AND c.user_id = $2`,
+    [runId, userId],
   );
   if (!runRes.rows[0]) {
     return null;

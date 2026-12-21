@@ -14,6 +14,13 @@ describe("files extraction endpoint and header quota tracking", () => {
     const { validateEnv } = require("../src/config/env");
     validateEnv({ force: true });
 
+    const { setTokenVerifier } = require("../src/middleware/auth");
+    setTokenVerifier(async (token) => ({
+      userId: token,
+      email: `${token}@example.com`,
+      name: token,
+    }));
+
     const { createApp } = require("../src/app");
     const app = createApp({ dbPath: ":memory:" });
     await app.ready;
@@ -26,6 +33,8 @@ describe("files extraction endpoint and header quota tracking", () => {
   });
 
   afterEach(async () => {
+    const { setTokenVerifier } = require("../src/middleware/auth");
+    setTokenVerifier(null);
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = null;
@@ -49,7 +58,7 @@ describe("files extraction endpoint and header quota tracking", () => {
 
     const res = await fetch(`${baseUrl}/api/files/extract`, {
       method: "POST",
-      headers: { "X-Session-Id": "session-files-test-1234" },
+      headers: { Authorization: "Bearer user-files-test-1234" },
       body: form,
     });
 
@@ -122,7 +131,7 @@ describe("files extraction endpoint and header quota tracking", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Session-Id": "session-files-test-1234",
+        Authorization: "Bearer user-files-test-1234",
       },
       body: JSON.stringify({
         title: "Java Viva One Page Summary",
@@ -144,7 +153,7 @@ describe("files extraction endpoint and header quota tracking", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Session-Id": "session-files-test-1234",
+        Authorization: "Bearer user-files-test-1234",
       },
       body: JSON.stringify({
         title: "Executive Brief",

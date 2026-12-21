@@ -13,6 +13,7 @@ const conversationsRoutes = require("./routes/conversations.routes");
 const runsRoutes = require("./routes/runs.routes");
 const feedbackRoutes = require("./routes/feedback.routes");
 const filesRoutes = require("./routes/files.routes");
+const meRoutes = require("./routes/me.routes");
 
 function createApp({ dbPath, databaseUrl } = {}) {
   const env = validateEnv();
@@ -37,6 +38,7 @@ function createApp({ dbPath, databaseUrl } = {}) {
   app.use(express.json({ limit: "16mb" }));
 
   app.use("/api/health", healthRoutes);
+  app.use("/api/me", meRoutes);
   app.use("/api/chat", chatRoutes);
   app.use("/api/conversations", conversationsRoutes);
   app.use("/api/runs", runsRoutes);

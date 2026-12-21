@@ -1,6 +1,6 @@
 const express = require("express");
 const { z } = require("zod");
-const { requireSession } = require("../middleware/session");
+const { requireAuth } = require("../middleware/auth");
 const { asyncWrap } = require("../middleware/async-wrap");
 const {
   createConversation,
@@ -30,14 +30,14 @@ const patchSchema = z
     message: "Provide title or pinned.",
   });
 
-router.use(requireSession);
+router.use(requireAuth);
 
 router.get(
   "/",
   asyncWrap(async (req, res) => {
     const limit = req.query.limit != null ? Number(req.query.limit) : 25;
     const offset = req.query.offset != null ? Number(req.query.offset) : 0;
-    const data = await listConversationsPaged(req.sessionId, { limit, offset });
+    const data = await listConversationsPaged(req.userId, { limit, offset });
     res.json({ success: true, data });
   }),
 );
@@ -52,7 +52,7 @@ router.post(
         .json({ success: false, error: "Invalid conversation payload." });
     }
     const conversation = await createConversation(
-      req.sessionId,
+      req.userId,
       parsed.data.title || "New Chat",
     );
     res.status(201).json({ success: true, data: { conversation } });
@@ -62,7 +62,7 @@ router.post(
 router.get(
   "/:id",
   asyncWrap(async (req, res) => {
-    const data = await getConversation(req.params.id, req.sessionId);
+    const data = await getConversation(req.params.id, req.userId);
     if (!data) {
       return res
         .status(404)
@@ -84,7 +84,7 @@ router.patch(
     }
     const conversation = await updateConversation(
       req.params.id,
-      req.sessionId,
+      req.userId,
       parsed.data,
     );
     if (!conversation) {
@@ -99,7 +99,7 @@ router.patch(
 router.delete(
   "/:id",
   asyncWrap(async (req, res) => {
-    const deleted = await deleteConversation(req.params.id, req.sessionId);
+    const deleted = await deleteConversation(req.params.id, req.userId);
     if (!deleted) {
       return res
         .status(404)

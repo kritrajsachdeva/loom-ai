@@ -222,7 +222,8 @@ class ProviderLimiter {
       const now = Date.now();
       try {
         const res = await db.query(
-          "SELECT provider, data_json, reset_at FROM provider_quotas",
+          "SELECT provider, data_json, reset_at FROM provider_quotas WHERE user_id = $1",
+          ["__global__"],
         );
         for (const row of res.rows) {
           const state = this.states.get(row.provider);
@@ -296,13 +297,14 @@ class ProviderLimiter {
     const db = getOptionalDb();
     if (!db) return;
     db.query(
-      `INSERT INTO provider_quotas (provider, data_json, reset_at, updated_at)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT(provider) DO UPDATE SET
+      `INSERT INTO provider_quotas (user_id, provider, data_json, reset_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT(user_id, provider) DO UPDATE SET
          data_json = excluded.data_json,
          reset_at = excluded.reset_at,
          updated_at = excluded.updated_at`,
       [
+        "__global__",
         state.name,
         JSON.stringify({
           requestsToday: state.requestsToday,

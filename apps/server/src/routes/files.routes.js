@@ -4,10 +4,10 @@ const express = require("express");
 const multer = require("multer");
 const mammoth = require("mammoth");
 const { PDFParse } = require("pdf-parse");
-const { requireSession } = require("../middleware/session");
+const { requireAuth } = require("../middleware/auth");
 const {
   filesIpLimiter,
-  filesSessionLimiter,
+  filesUserLimiter,
 } = require("../middleware/rate-limit");
 const { asyncWrap } = require("../middleware/async-wrap");
 const {
@@ -16,7 +16,7 @@ const {
 } = require("../utils/pdf-builder");
 
 const router = express.Router();
-router.use(requireSession, filesIpLimiter, filesSessionLimiter);
+router.use(requireAuth, filesIpLimiter, filesUserLimiter);
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB per file
 const MAX_TEXT_CHARS = 120000;

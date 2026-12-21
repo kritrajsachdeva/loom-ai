@@ -60,7 +60,7 @@ describe("runPipeline SSE event sequences", () => {
     const run = await runPipeline({
       message: "Explain JS closures",
       conversationId: "conv-1",
-      sessionId: "sess-1",
+      userId: "user-1",
       emit: (event, data) => events.push({ event, data }),
     });
 
@@ -128,7 +128,7 @@ describe("runPipeline SSE event sequences", () => {
     const run = await runPipeline({
       message: "Code and tweet",
       conversationId: "conv-2",
-      sessionId: "sess-1",
+      userId: "user-1",
       emit: (event, data) => events.push({ event, data }),
     });
 
@@ -188,7 +188,7 @@ describe("runPipeline SSE event sequences", () => {
     const run = await runPipeline({
       message: "Write Part A and explain Part B thoroughly",
       conversationId: "conv-3",
-      sessionId: "sess-1",
+      userId: "user-1",
       emit: (event, data) => events.push({ event, data }),
     });
 
@@ -217,7 +217,7 @@ describe("runPipeline SSE event sequences", () => {
     const run = await runPipeline({
       message: "Compare REST and GraphQL trade-offs for a multi-tenant API",
       conversationId: "conv-4",
-      sessionId: "sess-1",
+      userId: "user-1",
       emit: (event, data) => events.push({ event, data }),
     });
 
@@ -245,7 +245,7 @@ describe("runPipeline SSE event sequences", () => {
     const run = await runPipeline({
       message: "hi",
       conversationId: "conv-5",
-      sessionId: "sess-1",
+      userId: "user-1",
       emit: () => {},
     });
 

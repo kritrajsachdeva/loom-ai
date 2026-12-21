@@ -114,7 +114,7 @@ function buildPlannerMessageWithAttachments(message, attachments = []) {
 async function runVisionPath({
   runId,
   conversationId,
-  sessionId,
+  userId,
   message,
   history,
   attachments,
@@ -224,7 +224,7 @@ async function runVisionPath({
     return {
       runId,
       conversationId,
-      sessionId,
+      userId,
       userMessage: message,
       mode: "single",
       plan,
@@ -264,7 +264,7 @@ async function runVisionPath({
     return {
       runId,
       conversationId,
-      sessionId,
+      userId,
       userMessage: message,
       mode: "single",
       plan,
@@ -302,7 +302,7 @@ async function runVisionPath({
 async function runPipeline({
   message,
   conversationId,
-  sessionId,
+  userId,
   history = [],
   attachments = [],
   customInstructions = "",
@@ -320,7 +320,7 @@ async function runPipeline({
     return runVisionPath({
       runId,
       conversationId,
-      sessionId,
+      userId,
       message,
       history,
       attachments,
@@ -542,7 +542,7 @@ async function runPipeline({
       return {
         runId,
         conversationId,
-        sessionId,
+        userId,
         userMessage: message,
         mode: "single",
         plan,
@@ -609,7 +609,7 @@ async function runPipeline({
         return {
           runId,
           conversationId,
-          sessionId,
+          userId,
           userMessage: message,
           mode: "single",
           plan,
@@ -650,7 +650,7 @@ async function runPipeline({
       return {
         runId,
         conversationId,
-        sessionId,
+        userId,
         userMessage: message,
         mode: "single",
         plan,
@@ -710,7 +710,7 @@ async function runPipeline({
     return {
       runId,
       conversationId,
-      sessionId,
+      userId,
       userMessage: message,
       mode: "multi",
       plan,
@@ -749,7 +749,7 @@ async function runPipeline({
   return {
     runId,
     conversationId,
-    sessionId,
+    userId,
     userMessage: message,
     mode: "multi",
     plan,

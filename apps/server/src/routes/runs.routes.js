@@ -1,16 +1,16 @@
 const express = require("express");
-const { requireSession } = require("../middleware/session");
+const { requireAuth } = require("../middleware/auth");
 const { asyncWrap } = require("../middleware/async-wrap");
 const { getRunTrace } = require("../services/runs.service");
 
 const router = express.Router();
 
-router.use(requireSession);
+router.use(requireAuth);
 
 router.get(
   "/:id",
   asyncWrap(async (req, res) => {
-    const run = await getRunTrace(req.params.id, req.sessionId);
+    const run = await getRunTrace(req.params.id, req.userId);
     if (!run) {
       return res
         .status(404)

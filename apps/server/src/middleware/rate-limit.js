@@ -12,12 +12,12 @@ const chatIpLimiter = rateLimit({
   },
 });
 
-const chatSessionLimiter = rateLimit({
+const chatUserLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.header("X-Session-Id") || req.ip,
+  keyGenerator: (req) => req.userId || req.ip,
   message: {
     success: false,
     error:
@@ -37,12 +37,12 @@ const filesIpLimiter = rateLimit({
   },
 });
 
-const filesSessionLimiter = rateLimit({
+const filesUserLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.header("X-Session-Id") || req.ip,
+  keyGenerator: (req) => req.userId || req.ip,
   message: {
     success: false,
     error:
@@ -50,9 +50,35 @@ const filesSessionLimiter = rateLimit({
   },
 });
 
+const keysIpLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: "Too many key requests from this IP. Please wait a moment.",
+  },
+});
+
+const keysUserLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.userId || req.ip,
+  message: {
+    success: false,
+    error:
+      "Too many key updates/tests. Please wait a minute before trying again.",
+  },
+});
+
 module.exports = {
   chatIpLimiter,
-  chatSessionLimiter,
+  chatUserLimiter,
   filesIpLimiter,
-  filesSessionLimiter,
+  filesUserLimiter,
+  keysIpLimiter,
+  keysUserLimiter,
 };

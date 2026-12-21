@@ -55,13 +55,13 @@ async function saveRun(runData) {
   });
 }
 
-async function getRunTrace(runId, sessionId) {
+async function getRunTrace(runId, userId) {
   const db = getDb();
   const runRes = await db.query(
     `SELECT r.* FROM runs r
      JOIN conversations c ON c.id = r.conversation_id
-     WHERE r.id = $1 AND c.session_id = $2`,
-    [runId, sessionId],
+     WHERE r.id = $1 AND c.user_id = $2`,
+    [runId, userId],
   );
   const run = runRes.rows[0];
   if (!run) return null;
