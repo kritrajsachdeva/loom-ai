@@ -5,6 +5,10 @@ const multer = require("multer");
 const mammoth = require("mammoth");
 const { PDFParse } = require("pdf-parse");
 const { requireSession } = require("../middleware/session");
+const {
+  filesIpLimiter,
+  filesSessionLimiter,
+} = require("../middleware/rate-limit");
 const { asyncWrap } = require("../middleware/async-wrap");
 const {
   buildPdfWithMeta,
@@ -12,6 +16,7 @@ const {
 } = require("../utils/pdf-builder");
 
 const router = express.Router();
+router.use(requireSession, filesIpLimiter, filesSessionLimiter);
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB per file
 const MAX_TEXT_CHARS = 120000;
@@ -197,7 +202,6 @@ async function parseSingleFile(file) {
 
 router.post(
   "/extract",
-  requireSession,
   upload.array("files", 5),
   asyncWrap(async (req, res) => {
     const files = req.files || [];
@@ -218,7 +222,6 @@ router.post(
 
 router.post(
   "/pdf",
-  requireSession,
   asyncWrap(async (req, res) => {
     const title = String(req.body?.title || "Loom AI Document")
       .trim()

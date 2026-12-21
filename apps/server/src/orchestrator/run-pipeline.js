@@ -119,7 +119,6 @@ async function runVisionPath({
   history,
   attachments,
   startedAt,
-  env,
   emit,
   signal,
 }) {

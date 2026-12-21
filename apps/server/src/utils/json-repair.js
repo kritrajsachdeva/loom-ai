@@ -54,7 +54,7 @@ function removeTrailingCommas(text) {
  * quotes in JSON string values (such as JavaScript/CSS source) as structure.
  */
 function findCompleteJsonValue(text) {
-  const start = text.search(/[\[{]/);
+  const start = text.search(/[{[]/);
   if (start === -1) return null;
 
   const stack = [];
@@ -87,7 +87,7 @@ function findCompleteJsonValue(text) {
  * in generated file contents are ignored because they occur inside strings.
  */
 function closeTruncatedJson(text) {
-  const start = text.search(/[\[{]/);
+  const start = text.search(/[{[]/);
   if (start === -1)
     throw new Error("No JSON object or array found in model output");
 
@@ -139,7 +139,7 @@ function repairJson(rawText) {
     .map(removeTrailingCommas);
   try {
     candidates.push(removeTrailingCommas(closeTruncatedJson(cleaned)));
-  } catch (error) {
+  } catch {
     // A complete response can still parse even when unrelated trailing text
     // cannot be interpreted as an end-truncated JSON document.
   }

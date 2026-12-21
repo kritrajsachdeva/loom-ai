@@ -54,6 +54,7 @@ describe("files extraction endpoint and header quota tracking", () => {
 
     const json = await res.json();
     expect(res.status).toBe(200);
+    expect(res.headers.get("ratelimit-limit")).toBeTruthy();
     expect(json.success).toBe(true);
     expect(json.data.files).toHaveLength(2);
     expect(json.data.files[0].previewFormat).toBe("markdown");
