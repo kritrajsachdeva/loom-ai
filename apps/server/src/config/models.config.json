@@ -60,8 +60,8 @@
       "json": true,
       "chain": [
         { "provider": "groq", "model": "openai/gpt-oss-20b" },
-        { "provider": "cloudflare", "model": "@cf/openai/gpt-oss-20b" },
         { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+        { "provider": "cloudflare", "model": "@cf/openai/gpt-oss-20b" },
         {
           "provider": "nvidia",
           "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -73,12 +73,12 @@
       "temperature": 0.4,
       "json": false,
       "chain": [
+        { "provider": "groq", "model": "openai/gpt-oss-120b" },
+        { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
         {
           "provider": "cloudflare",
           "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
         },
-        { "provider": "groq", "model": "openai/gpt-oss-120b" },
-        { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
         {
           "provider": "nvidia",
           "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -106,13 +106,13 @@
       "code": {
         "temperature": 0.2,
         "chain": [
+          { "provider": "groq", "model": "openai/gpt-oss-120b" },
           {
             "provider": "cloudflare",
             "model": "@cf/qwen/qwen2.5-coder-32b-instruct"
           },
-          { "provider": "groq", "model": "openai/gpt-oss-120b" },
-          { "provider": "nvidia", "model": "qwen/qwen4-35b-a3b" },
           { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+          { "provider": "nvidia", "model": "qwen/qwen4-35b-a3b" },
           { "provider": "openrouter", "model": "z-ai/glm-5.3:free" }
         ]
       },
@@ -120,15 +120,15 @@
         "temperature": 0.2,
         "chain": [
           { "provider": "groq", "model": "openai/gpt-oss-120b" },
-          {
-            "provider": "nvidia",
-            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
-          },
+          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
           {
             "provider": "cloudflare",
             "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
           },
-          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+          {
+            "provider": "nvidia",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+          },
           {
             "provider": "openrouter",
             "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
@@ -139,11 +139,11 @@
         "temperature": 0.7,
         "chain": [
           { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+          { "provider": "groq", "model": "openai/gpt-oss-120b" },
           {
             "provider": "cloudflare",
             "model": "@cf/google/gemma-4-26b-a4b-it"
           },
-          { "provider": "groq", "model": "openai/gpt-oss-120b" },
           { "provider": "nvidia", "model": "google/gemma-3-12b-it" },
           { "provider": "openrouter", "model": "google/gemma-4-31b-it:free" }
         ]
@@ -151,12 +151,12 @@
       "factual_qa": {
         "temperature": 0.3,
         "chain": [
+          { "provider": "groq", "model": "openai/gpt-oss-120b" },
+          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
           {
             "provider": "cloudflare",
             "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
           },
-          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
-          { "provider": "groq", "model": "openai/gpt-oss-120b" },
           {
             "provider": "nvidia",
             "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -168,35 +168,29 @@
         "temperature": 0.3,
         "chain": [
           { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+          { "provider": "groq", "model": "openai/gpt-oss-20b" },
           {
             "provider": "cloudflare",
             "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
           },
-          { "provider": "groq", "model": "openai/gpt-oss-20b" },
           {
             "provider": "nvidia",
             "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
           },
-          {
-            "provider": "openrouter",
-            "model": "google/gemma-4-26b-a4b-it:free"
-          }
+          { "provider": "openrouter", "model": "google/gemma-4-26b-a4b-it:free" }
         ]
       },
       "general": {
         "temperature": 0.6,
         "chain": [
+          { "provider": "groq", "model": "openai/gpt-oss-20b" },
+          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
+          { "provider": "cloudflare", "model": "@cf/openai/gpt-oss-20b" },
           {
             "provider": "nvidia",
             "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
           },
-          { "provider": "groq", "model": "openai/gpt-oss-20b" },
-          { "provider": "cloudflare", "model": "@cf/openai/gpt-oss-20b" },
-          { "provider": "gemini", "model": "gemini-3.5-flash-lite" },
-          {
-            "provider": "openrouter",
-            "model": "google/gemma-4-26b-a4b-it:free"
-          }
+          { "provider": "openrouter", "model": "google/gemma-4-26b-a4b-it:free" }
         ]
       }
     }

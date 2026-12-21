@@ -27,6 +27,30 @@ function isPdfCreationRequest(message = "") {
   return mentionsPdf && asksToBuild && !asksForCode;
 }
 
+function detectShortTaskType(message = "") {
+  const txt = String(message || "").trim();
+  if (
+    /\b(code|python|javascript|typescript|sql|regex|html|css|bash|json|function|debug|refactor|script)\b/i.test(
+      txt,
+    )
+  ) {
+    return "code";
+  }
+  if (/\d\s*[+\-*/^=]\s*\d/.test(txt)) {
+    return "reasoning_math";
+  }
+  return "general";
+}
+
+function shouldSkipPlannerForShortMessage(message = "") {
+  const trimmed = String(message || "").trim();
+  if (!trimmed || trimmed.length > 32) return false;
+  if (trimmed.includes("\n")) return false;
+  if (/\band\b|\bthen\b|,/i.test(trimmed)) return false;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  return words.length <= 5;
+}
+
 async function generatePdfArtifact({ titleFallback, markdown, onePage }) {
   const headingMatch = String(markdown || "").match(/^#{1,3}\s+(.+)$/m);
   const title = headingMatch?.[1]?.trim() || titleFallback || "Loom Document";
@@ -360,6 +384,32 @@ async function runPipeline({
         latencyMs: Date.now() - startedAt,
       };
     }
+  }
+
+  if (
+    !planResult &&
+    attachments.length === 0 &&
+    modePreference !== "multi" &&
+    shouldSkipPlannerForShortMessage(message)
+  ) {
+    const taskType = detectShortTaskType(message);
+    planResult = {
+      plan: {
+        mode: "single",
+        subtasks: [
+          {
+            id: "t1",
+            title: "Direct response",
+            task_type: taskType,
+            prompt: String(message).trim(),
+            depends_on: [],
+          },
+        ],
+      },
+      plannerSource: "shortcut",
+      promptVersion: null,
+      latencyMs: Date.now() - startedAt,
+    };
   }
 
   if (!planResult) {

@@ -186,7 +186,7 @@ describe("runPipeline SSE event sequences", () => {
     const runPipeline = loadFreshPipeline();
     const events = [];
     const run = await runPipeline({
-      message: "Two parts",
+      message: "Write Part A and explain Part B thoroughly",
       conversationId: "conv-3",
       sessionId: "sess-1",
       emit: (event, data) => events.push({ event, data }),
@@ -215,7 +215,7 @@ describe("runPipeline SSE event sequences", () => {
     const runPipeline = loadFreshPipeline();
     const events = [];
     const run = await runPipeline({
-      message: "Hello there",
+      message: "Compare REST and GraphQL trade-offs for a multi-tenant API",
       conversationId: "conv-4",
       sessionId: "sess-1",
       emit: (event, data) => events.push({ event, data }),
@@ -224,5 +224,34 @@ describe("runPipeline SSE event sequences", () => {
     expect(run.plannerSource).toBe("fallback");
     expect(run.mode).toBe("single");
     expect(events[events.length - 1].event).toBe("done");
+  });
+
+  it("skips planner call for very short messages with no attachments", async () => {
+    const callModelMod = require("../src/providers/call-model");
+    const spy = vi
+      .spyOn(callModelMod, "callModel")
+      .mockImplementation(async ({ role }) => {
+        if (role === "planner") {
+          throw new Error("Planner should be skipped for short greetings");
+        }
+        return {
+          stream: makeStream(["Hi there!"]),
+          provider: "groq",
+          model: "openai/gpt-oss-20b",
+        };
+      });
+
+    const runPipeline = loadFreshPipeline();
+    const run = await runPipeline({
+      message: "hi",
+      conversationId: "conv-5",
+      sessionId: "sess-1",
+      emit: () => {},
+    });
+
+    expect(run.plannerSource).toBe("shortcut");
+    expect(run.mode).toBe("single");
+    expect(run.finalAnswer).toBe("Hi there!");
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
