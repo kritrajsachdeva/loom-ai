@@ -1,0 +1,26 @@
+{
+  "name": "loom-ai",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/server"
+  ],
+  "scripts": {
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:server": "npm --prefix apps/server run dev",
+    "dev": "concurrently \"npm run dev:web\" \"npm run dev:server\"",
+    "build": "npm --prefix apps/web run build",
+    "test": "npm --prefix apps/server run test",
+    "lint": "eslint apps/server/src apps/web/src",
+    "format": "prettier --write \"apps/**/*.{js,jsx,json,css}\"",
+    "check:models": "npm --prefix apps/server run check:models",
+    "export:logs": "npm --prefix apps/server run export:logs",
+    "smoke": "npm --prefix apps/server run smoke"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "eslint": "^9.0.0",
+    "prettier": "^3.3.3",
+    "vitest": "^2.1.0"
+  }
+}
