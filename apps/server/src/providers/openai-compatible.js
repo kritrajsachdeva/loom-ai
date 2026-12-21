@@ -10,7 +10,16 @@ function normalizeUsage(rawUsage) {
     rawUsage.completion_tokens ?? rawUsage.output_tokens ?? 0,
   );
   const totalTokens = Number(rawUsage.total_tokens ?? tokensIn + tokensOut);
-  return { tokensIn, tokensOut, totalTokens };
+  const neurons =
+    rawUsage.neurons != null && Number.isFinite(Number(rawUsage.neurons))
+      ? Number(rawUsage.neurons)
+      : null;
+  return {
+    tokensIn,
+    tokensOut,
+    totalTokens,
+    ...(neurons !== null ? { neurons } : {}),
+  };
 }
 
 function buildError(provider, status, bodyText, headers) {
@@ -82,6 +91,9 @@ async function* parseSseStream(body, provider) {
     if (typeof delta === "string" && delta.length > 0) {
       return { text: delta };
     }
+    if (parsed.usage) {
+      return { text: "", usage: lastUsage };
+    }
     return null;
   };
 
@@ -97,9 +109,9 @@ async function* parseSseStream(body, provider) {
       for (const line of lines) {
         const event = parseLine(line);
         if (event?.doneMarker) return { usage: lastUsage };
-        if (event?.text) {
-          yieldedText = true;
-          yield { text: event.text, usage: lastUsage };
+        if (event && (event.text || event.usage)) {
+          if (event.text) yieldedText = true;
+          yield { text: event.text || "", usage: event.usage || lastUsage };
         }
       }
     }
@@ -107,9 +119,9 @@ async function* parseSseStream(body, provider) {
     if (buffer.trim()) {
       const event = parseLine(buffer);
       if (event?.doneMarker) return { usage: lastUsage };
-      if (event?.text) {
-        yieldedText = true;
-        yield { text: event.text, usage: lastUsage };
+      if (event && (event.text || event.usage)) {
+        if (event.text) yieldedText = true;
+        yield { text: event.text || "", usage: event.usage || lastUsage };
       }
     }
 
@@ -149,6 +161,7 @@ async function chatCompletion({
     temperature,
     max_tokens: maxTokens,
     stream: Boolean(stream),
+    ...(stream ? { stream_options: { include_usage: true } } : {}),
   };
 
   if (json) {

@@ -59,7 +59,7 @@ async function callModel({
     const conn = getProviderConnection(entry.provider);
     if (!conn) continue;
 
-    const availability = limiter.canUse(entry.provider);
+    const availability = limiter.canUse(entry.provider, Date.now(), entry.model);
     if (!availability.ok) {
       errors.push(
         `${entry.provider}:${entry.model} skipped (${availability.reason})`,
@@ -129,11 +129,16 @@ async function callModel({
           try {
             while (true) {
               const step = await iterator.next();
-              if (step.done) break;
+              if (step.done) {
+                if (step.value?.usage) finalUsage = step.value.usage;
+                break;
+              }
               const chunk = step.value;
-              if (chunk.text) fullText += chunk.text;
               if (chunk.usage) finalUsage = chunk.usage;
-              yield chunk;
+              if (chunk.text) {
+                fullText += chunk.text;
+                yield chunk;
+              }
             }
             limiter.recordSuccess(provider, {
               headers: response.headers,

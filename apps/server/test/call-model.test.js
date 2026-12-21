@@ -246,6 +246,43 @@ describe("callModel provider fallback and limiter", () => {
     for await (const chunk of res.stream) out += chunk.text;
     expect(out).toBe("Full response completed cleanly.");
 
+    // Terminal SSE usage chunk (after last text chunk, before [DONE]) is captured by limiter
+    const usageOnlyTailSse = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
+          ),
+        );
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n',
+          ),
+        );
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      },
+    });
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: usageOnlyTailSse,
+    });
+    const streamRes = await callModel({
+      role: "specialist",
+      taskType: "general",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    });
+    let txt = "";
+    for await (const c of streamRes.stream) {
+      if (c.text) txt += c.text;
+    }
+    expect(txt).toBe("Hi");
+    const { limiter } = require("../src/providers/limiter");
+    expect(limiter.states.get("groq").tokensToday).toBeGreaterThanOrEqual(12);
+
     // Premature SSE EOF without [DONE] or finish_reason throws so incomplete text is flagged
     const truncatedSse = new ReadableStream({
       start(controller) {

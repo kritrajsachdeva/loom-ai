@@ -284,4 +284,67 @@ describe("files extraction endpoint and header quota tracking", () => {
     expect(pageWithStart).toBeGreaterThanOrEqual(0);
     expect(pageWithEnd).toBe(pageWithStart);
   });
+
+  it("tracks streaming Cloudflare neurons, keeps Groq per-model sliding resets across UTC midnight, and syncs OpenRouter external quota", () => {
+    const { limiter } = require("../src/providers/limiter");
+    limiter.resetAll();
+
+    // Streaming Cloudflare passes usage.neurons without cf-ai-neurons header
+    limiter.recordSuccess("cloudflare", {
+      headers: new Headers(),
+      usage: { tokensIn: 68, tokensOut: 5, totalTokens: 73, neurons: 12.5 },
+      model: "@cf/openai/gpt-oss-20b",
+    });
+    let statuses = limiter.getProviderStatuses();
+    expect(statuses.cloudflare.neuronsToday).toBe(12.5);
+    expect(statuses.cloudflare.tokensToday).toBe(73);
+    expect(statuses.cloudflare.remainingPct).toBe(99.9);
+    expect(statuses.cloudflare.quotaSource).toBe("neuron_meter");
+
+    // Groq 20b and 120b with distinct sliding reset windows
+    limiter.recordSuccess("groq", {
+      model: "openai/gpt-oss-20b",
+      headers: new Headers({
+        "x-ratelimit-limit-requests": "100",
+        "x-ratelimit-remaining-requests": "65",
+        "x-ratelimit-reset-requests": "8h0m0s",
+      }),
+    });
+    limiter.recordSuccess("groq", {
+      model: "openai/gpt-oss-120b",
+      headers: new Headers({
+        "x-ratelimit-limit-requests": "100",
+        "x-ratelimit-remaining-requests": "0",
+        "x-ratelimit-reset-requests": "1h0m0s",
+      }),
+    });
+
+    // 120b is exhausted right now, while 20b still has quota
+    expect(limiter.canUse("groq", Date.now(), "openai/gpt-oss-120b").ok).toBe(
+      false,
+    );
+    expect(limiter.canUse("groq", Date.now(), "openai/gpt-oss-20b").ok).toBe(
+      true,
+    );
+
+    // Advance past UTC nextResetAt (when 120b also expired after 2h), 120b resets to 100/100 rather than vanishing
+    const groqState = limiter.states.get("groq");
+    const after120bReset =
+      Date.parse(groqState.byModel["openai/gpt-oss-120b"].resetAt) + 1000;
+    limiter._rolloverIfNeeded(groqState, after120bReset);
+    expect(groqState.byModel["openai/gpt-oss-120b"].remaining).toBe(100);
+    expect(groqState.byModel["openai/gpt-oss-120b"].limit).toBe(100);
+
+    // Sync OpenRouter external key quota directly into limiter
+    limiter.syncExternalQuota("openrouter", {
+      rpd: 50,
+      requestsToday: 12,
+      remainingRequests: 38,
+      isFreeTier: true,
+    });
+    statuses = limiter.getProviderStatuses();
+    expect(statuses.openrouter.remainingRequests).toBe(38);
+    expect(statuses.openrouter.remainingPct).toBe(76);
+    expect(statuses.openrouter.quotaSource).toBe("provider_api");
+  });
 });

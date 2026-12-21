@@ -33,30 +33,31 @@ async function fetchOpenRouterQuota() {
 
 router.get("/", async (req, res) => {
   const env = validateEnv();
-  const providers = limiter.getProviderStatuses();
-
   const orKeyInfo = await fetchOpenRouterQuota();
-  if (orKeyInfo && providers.openrouter) {
+  if (orKeyInfo) {
     const daily = orKeyInfo.free_model_daily_requests;
-    if (daily && typeof daily.limit === "number") {
-      const rem =
-        daily.remaining ?? Math.max(0, daily.limit - (daily.used ?? 0));
-      providers.openrouter.rpd = daily.limit;
-      providers.openrouter.requestsToday = daily.used ?? 0;
-      providers.openrouter.remainingRequests = rem;
-      providers.openrouter.remainingPct =
-        daily.limit > 0
-          ? Math.max(0, Math.min(100, Math.round((rem / daily.limit) * 100)))
-          : null;
-      providers.openrouter.quotaSource = "provider_api";
-    }
-    if (typeof orKeyInfo.is_free_tier === "boolean") {
-      providers.openrouter.isFreeTier = orKeyInfo.is_free_tier;
-    }
-    if (orKeyInfo.limit_remaining != null) {
-      providers.openrouter.creditsRemaining = orKeyInfo.limit_remaining;
-    }
+    limiter.syncExternalQuota("openrouter", {
+      ...(daily && typeof daily.limit === "number" ? { rpd: daily.limit } : {}),
+      ...(daily && typeof daily.used === "number"
+        ? { requestsToday: daily.used }
+        : {}),
+      ...(daily
+        ? {
+            remainingRequests:
+              daily.remaining ??
+              Math.max(0, (daily.limit || 0) - (daily.used || 0)),
+          }
+        : {}),
+      ...(typeof orKeyInfo.is_free_tier === "boolean"
+        ? { isFreeTier: orKeyInfo.is_free_tier }
+        : {}),
+      ...(orKeyInfo.limit_remaining != null
+        ? { creditsRemaining: orKeyInfo.limit_remaining }
+        : {}),
+    });
   }
+
+  const providers = limiter.getProviderStatuses();
 
   const activeList = Object.values(providers).filter(
     (p) => p.configured && !p.excludedByPrivacy,

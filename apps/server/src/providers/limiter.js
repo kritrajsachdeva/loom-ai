@@ -38,7 +38,7 @@ function computeNextResetMs(resetTz = "UTC", nowMs = Date.now()) {
       if (formatter.format(new Date(candidate)) !== todayStr) {
         let lo = candidate - 3600 * 1000;
         let hi = candidate;
-        while (hi - lo > 60 * 1000) {
+        while (hi - lo > 1000) {
           const mid = Math.floor((lo + hi) / 2);
           if (formatter.format(new Date(mid)) === todayStr) lo = mid;
           else hi = mid;
@@ -50,6 +50,34 @@ function computeNextResetMs(resetTz = "UTC", nowMs = Date.now()) {
     // Fallback to +24h UTC
   }
   return nowMs + 24 * 3600 * 1000;
+}
+
+function computeWindowStartMs(resetTz = "UTC", nowMs = Date.now()) {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: resetTz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const todayStr = formatter.format(new Date(nowMs));
+    for (let h = 1; h <= 36; h++) {
+      const candidate = nowMs - h * 3600 * 1000;
+      if (formatter.format(new Date(candidate)) !== todayStr) {
+        let lo = candidate;
+        let hi = candidate + 3600 * 1000;
+        while (hi - lo > 1000) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (formatter.format(new Date(mid)) === todayStr) hi = mid;
+          else lo = mid;
+        }
+        return hi;
+      }
+    }
+  } catch {
+    // Fallback
+  }
+  return nowMs - 24 * 3600 * 1000;
 }
 
 function parseRetryAfterMs(retryAfterHeader) {
@@ -135,8 +163,51 @@ class ProviderLimiter {
         lastError: null,
         headerQuota: null,
         byModel: {}, // model -> { limit, remaining, resetAt }
+        externalQuota: null,
       });
     }
+  }
+
+  _recomputeHeaderQuotaFromModels(state, now = Date.now()) {
+    const entries = Object.entries(state.byModel || {});
+    if (entries.length === 0) {
+      state.headerQuota = null;
+      return;
+    }
+
+    // Roll over any individual model bucket whose reset window has passed back to full limit
+    // instead of deleting the bucket (which would cause the provider total denominator to jump).
+    for (const [, bucket] of entries) {
+      if (bucket.resetAt && Date.parse(bucket.resetAt) <= now) {
+        bucket.remaining = bucket.limit;
+        bucket.resetAt = null;
+      }
+    }
+
+    const buckets = Object.values(state.byModel).filter(
+      (b) => typeof b.limit === "number" && b.limit > 0,
+    );
+    if (buckets.length === 0) {
+      state.headerQuota = null;
+      return;
+    }
+
+    const totalLimit = buckets.reduce((acc, b) => acc + b.limit, 0);
+    const totalRemaining = buckets.reduce(
+      (acc, b) => acc + Math.max(0, Math.min(b.limit, b.remaining)),
+      0,
+    );
+    const futureResets = buckets
+      .map((b) => b.resetAt)
+      .filter((ts) => ts && Date.parse(ts) > now)
+      .sort();
+
+    state.headerQuota = {
+      ...(state.headerQuota || {}),
+      requestsLimit: totalLimit,
+      remainingRequests: totalRemaining,
+      requestsResetAt: futureResets[0] || null,
+    };
   }
 
   _hydrateFromDb() {
@@ -154,39 +225,60 @@ class ProviderLimiter {
         const state = this.states.get(row.provider);
         if (!state) continue;
         const resetMs = Date.parse(row.reset_at);
-        if (!Number.isNaN(resetMs) && now >= resetMs) continue;
-        const saved = JSON.parse(row.data_json);
-        state.requestsToday = saved.requestsToday ?? state.requestsToday;
-        state.tokensToday = saved.tokensToday ?? state.tokensToday;
-        state.neuronsToday = saved.neuronsToday ?? state.neuronsToday;
+        const saved = JSON.parse(row.data_json || "{}");
 
-        // Sanitize stale headerQuota/byModel entries with invalid limit <= 0
+        // Always inspect per-model buckets independently of UTC midnight rollover,
+        // since providers like Groq use sliding 24h windows per model.
         const cleanedModels = {};
         for (const [mKey, bucket] of Object.entries(saved.byModel || {})) {
           if (bucket && typeof bucket.limit === "number" && bucket.limit > 0) {
-            cleanedModels[mKey] = bucket;
+            if (bucket.resetAt && Date.parse(bucket.resetAt) <= now) {
+              cleanedModels[mKey] = {
+                limit: bucket.limit,
+                remaining: bucket.limit,
+                resetAt: null,
+              };
+            } else {
+              cleanedModels[mKey] = bucket;
+            }
           }
         }
         state.byModel = cleanedModels;
-        state.headerQuota =
-          saved.headerQuota &&
-          typeof saved.headerQuota.requestsLimit === "number" &&
-          saved.headerQuota.requestsLimit > 0
-            ? saved.headerQuota
-            : null;
-        if (!Number.isNaN(resetMs)) state.nextResetAt = resetMs;
+
+        if (saved.headerQuota) {
+          state.headerQuota = saved.headerQuota;
+        }
+        this._recomputeHeaderQuotaFromModels(state, now);
+
+        const expired = !Number.isNaN(resetMs) && now >= resetMs;
+        if (!expired) {
+          state.requestsToday = saved.requestsToday ?? state.requestsToday;
+          state.tokensToday = saved.tokensToday ?? state.tokensToday;
+          state.neuronsToday = saved.neuronsToday ?? state.neuronsToday;
+          if (!Number.isNaN(resetMs)) state.nextResetAt = resetMs;
+        }
       }
 
-      // Backfill today's requests from subtasks if provider_quotas had no entry yet
-      const counts = db
-        .prepare(
-          "SELECT provider, COUNT(*) as cnt FROM subtasks WHERE provider IS NOT NULL AND created_at >= date('now') GROUP BY provider",
-        )
-        .all();
-      for (const row of counts) {
-        const state = this.states.get(row.provider);
-        if (state && state.requestsToday < row.cnt) {
-          state.requestsToday = row.cnt;
+      // Backfill current window counts from subtasks per provider in that provider's timezone
+      for (const state of this.states.values()) {
+        const windowStartIso = new Date(
+          computeWindowStartMs(state.cfg.resetTz || "UTC", now),
+        ).toISOString();
+        const agg = db
+          .prepare(
+            `SELECT COUNT(*) as cnt,
+                    COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) as tok
+             FROM subtasks
+             WHERE provider = ? AND created_at >= ?`,
+          )
+          .get(state.name, windowStartIso);
+        if (agg) {
+          if (state.requestsToday < Number(agg.cnt || 0)) {
+            state.requestsToday = Number(agg.cnt || 0);
+          }
+          if (state.tokensToday < Number(agg.tok || 0)) {
+            state.tokensToday = Number(agg.tok || 0);
+          }
         }
       }
     } catch {
@@ -223,15 +315,31 @@ class ProviderLimiter {
   }
 
   _rolloverIfNeeded(state, now = Date.now()) {
+    let changed = false;
+
     if (now >= state.nextResetAt) {
       state.requestsToday = 0;
       state.tokensToday = 0;
       state.neuronsToday = 0;
-      state.headerQuota = null;
-      state.byModel = {};
+      state.externalQuota = null;
       state.nextResetAt = computeNextResetMs(state.cfg.resetTz || "UTC", now);
+      changed = true;
+    }
+
+    // Check individual model reset timestamps (Groq sliding RPD windows)
+    for (const bucket of Object.values(state.byModel)) {
+      if (bucket.resetAt && Date.parse(bucket.resetAt) <= now) {
+        bucket.remaining = bucket.limit;
+        bucket.resetAt = null;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this._recomputeHeaderQuotaFromModels(state, now);
       this._persistState(state);
     }
+
     state.recentRequests = state.recentRequests.filter(
       (ts) => now - ts < ONE_MINUTE_MS,
     );
@@ -258,7 +366,7 @@ class ProviderLimiter {
     );
   }
 
-  canUse(providerName, now = Date.now()) {
+  canUse(providerName, now = Date.now(), model = null) {
     this._hydrateFromDb();
     if (
       !this.isConfigured(providerName) ||
@@ -274,13 +382,30 @@ class ProviderLimiter {
     if (state.cooldownUntil > now) {
       return { ok: false, reason: "cooling_down", until: state.cooldownUntil };
     }
-    if (
-      state.rpd !== null &&
-      !Object.keys(state.byModel).length &&
-      state.requestsToday >= state.rpd
-    ) {
+
+    const modelBuckets = Object.values(state.byModel);
+    if (model && state.byModel[model]) {
+      const mb = state.byModel[model];
+      if (mb.remaining <= 0 && mb.resetAt && Date.parse(mb.resetAt) > now) {
+        return {
+          ok: false,
+          reason: "out_of_quota",
+          until: Date.parse(mb.resetAt),
+        };
+      }
+    }
+
+    if (modelBuckets.length > 0) {
+      const allExhausted = modelBuckets.every(
+        (b) => b.remaining <= 0 && b.resetAt && Date.parse(b.resetAt) > now,
+      );
+      if (allExhausted) {
+        return { ok: false, reason: "out_of_quota", until: state.nextResetAt };
+      }
+    } else if (state.rpd !== null && state.requestsToday >= state.rpd) {
       return { ok: false, reason: "out_of_quota", until: state.nextResetAt };
     }
+
     if (state.tpd !== null && state.tokensToday >= state.tpd) {
       return { ok: false, reason: "out_of_quota", until: state.nextResetAt };
     }
@@ -338,7 +463,7 @@ class ProviderLimiter {
     if (usage?.totalTokens) {
       state.tokensToday += usage.totalTokens;
     }
-    this._syncHeaders(state, headers, model);
+    this._syncHeaders(state, headers, model, usage);
     this._persistState(state);
   }
 
@@ -379,7 +504,47 @@ class ProviderLimiter {
     this._persistState(state);
   }
 
-  _syncHeaders(state, headers, model) {
+  syncExternalQuota(
+    providerName,
+    { rpd, requestsToday, remainingRequests, isFreeTier, creditsRemaining } = {},
+  ) {
+    this._hydrateFromDb();
+    const state = this.states.get(providerName);
+    if (!state) return;
+
+    if (typeof rpd === "number" && rpd > 0) {
+      state.rpd = rpd;
+    }
+    if (typeof requestsToday === "number" && requestsToday >= 0) {
+      state.requestsToday = Math.max(state.requestsToday, requestsToday);
+    }
+    state.externalQuota = {
+      ...(typeof rpd === "number" ? { rpd } : {}),
+      ...(typeof remainingRequests === "number" ? { remainingRequests } : {}),
+      ...(typeof requestsToday === "number" ? { requestsToday } : {}),
+      ...(typeof isFreeTier === "boolean" ? { isFreeTier } : {}),
+      ...(creditsRemaining != null ? { creditsRemaining } : {}),
+    };
+    this._persistState(state);
+  }
+
+  _syncHeaders(state, headers, model, usage = null) {
+    const now = Date.now();
+    const headerNeurons = parseHeaderNumber(headers, "cf-ai-neurons");
+    const usageNeurons =
+      usage?.neurons != null && Number.isFinite(Number(usage.neurons))
+        ? Number(usage.neurons)
+        : null;
+    const neuronsDelta =
+      headerNeurons !== null && headerNeurons > 0
+        ? headerNeurons
+        : usageNeurons !== null && usageNeurons > 0
+          ? usageNeurons
+          : 0;
+    if (neuronsDelta > 0) {
+      state.neuronsToday = Number((state.neuronsToday + neuronsDelta).toFixed(2));
+    }
+
     if (!headers?.get) return;
     const limitReq = parseHeaderNumber(headers, "x-ratelimit-limit-requests");
     const remReq = parseHeaderNumber(headers, "x-ratelimit-remaining-requests");
@@ -392,12 +557,6 @@ class ProviderLimiter {
       headers.get("x-ratelimit-reset-tokens"),
     );
 
-    const now = Date.now();
-    const cfNeurons = parseHeaderNumber(headers, "cf-ai-neurons");
-    if (cfNeurons !== null && cfNeurons > 0) {
-      state.neuronsToday = Number((state.neuronsToday + cfNeurons).toFixed(2));
-    }
-
     if (limitReq !== null && limitReq > 0 && remReq !== null) {
       const modelKey = model || "default";
       state.byModel[modelKey] = {
@@ -407,25 +566,9 @@ class ProviderLimiter {
           resetReqMs != null ? new Date(now + resetReqMs).toISOString() : null,
       };
 
-      // Aggregate across active per-model buckets so switching between 20b and 120b never jumps up
-      const buckets = Object.values(state.byModel).filter(
-        (b) => !b.resetAt || Date.parse(b.resetAt) > now,
-      );
-      const totalLimit = buckets.reduce((acc, b) => acc + b.limit, 0);
-      const totalRemaining = buckets.reduce((acc, b) => acc + b.remaining, 0);
-      const earliestReset = buckets
-        .map((b) => b.resetAt)
-        .filter(Boolean)
-        .sort()[0];
-
+      this._recomputeHeaderQuotaFromModels(state, now);
       state.headerQuota = {
-        requestsLimit: totalLimit,
-        remainingRequests: totalRemaining,
-        requestsResetAt:
-          earliestReset ||
-          (resetReqMs != null
-            ? new Date(now + resetReqMs).toISOString()
-            : null),
+        ...(state.headerQuota || {}),
         tokensLimit:
           limitTok !== null
             ? limitTok
@@ -441,7 +584,12 @@ class ProviderLimiter {
       };
     }
 
-    if (limitReq !== null && limitReq > 0 && remReq === 0) {
+    if (
+      limitReq !== null &&
+      limitReq > 0 &&
+      remReq === 0 &&
+      (!model || Object.values(state.byModel).every((b) => b.remaining <= 0))
+    ) {
       const resetMs = resetReqMs || 5000;
       state.cooldownUntil = Math.max(state.cooldownUntil, now + resetMs);
     }
@@ -463,17 +611,23 @@ class ProviderLimiter {
       else if (!availability.ok) status = availability.reason;
 
       const hq = state.headerQuota;
-      const effectiveRequestsLimit = hq?.requestsLimit ?? state.rpd ?? null;
+      const ext = state.externalQuota;
+      const effectiveRequestsLimit =
+        hq?.requestsLimit ?? ext?.rpd ?? state.rpd ?? null;
       const effectiveRemaining =
         hq?.remainingRequests != null
           ? hq.remainingRequests
-          : effectiveRequestsLimit != null
-            ? Math.max(0, effectiveRequestsLimit - state.requestsToday)
-            : null;
+          : ext?.remainingRequests != null
+            ? ext.remainingRequests
+            : effectiveRequestsLimit != null
+              ? Math.max(0, effectiveRequestsLimit - state.requestsToday)
+              : null;
       const effectiveUsed =
-        effectiveRequestsLimit != null && effectiveRemaining != null
-          ? Math.max(0, effectiveRequestsLimit - effectiveRemaining)
-          : state.requestsToday;
+        ext?.requestsToday != null
+          ? ext.requestsToday
+          : effectiveRequestsLimit != null && effectiveRemaining != null
+            ? Math.max(0, effectiveRequestsLimit - effectiveRemaining)
+            : state.requestsToday;
 
       let remainingPct = null;
       if (state.neuronsLimit != null && state.neuronsLimit > 0) {
@@ -503,12 +657,21 @@ class ProviderLimiter {
         );
       }
 
+      const quotaSource = hq
+        ? "provider_headers"
+        : ext
+          ? "provider_api"
+          : state.neuronsLimit != null
+            ? "neuron_meter"
+            : "local_counter";
+
       statuses[name] = {
         configured,
         excludedByPrivacy: excluded,
         status,
         trainsOnPrompts: state.cfg.trainsOnPrompts,
         rpm: state.rpm,
+        rpmUsed: state.recentRequests.length,
         rpd: effectiveRequestsLimit,
         requestsToday: effectiveUsed,
         remainingRequests: effectiveRemaining,
@@ -518,12 +681,17 @@ class ProviderLimiter {
         tokensToday: state.tokensToday,
         neuronsLimit: state.neuronsLimit,
         neuronsToday: state.neuronsToday,
+        models: Object.keys(state.byModel).length > 0 ? state.byModel : null,
         cooldownRemainingMs:
           state.cooldownUntil > now ? state.cooldownUntil - now : 0,
         resetTz: state.cfg.resetTz || "UTC",
         resetAt:
           hq?.requestsResetAt || new Date(state.nextResetAt).toISOString(),
-        quotaSource: hq ? "provider_headers" : "local_estimate",
+        quotaSource,
+        ...(ext?.isFreeTier != null ? { isFreeTier: ext.isFreeTier } : {}),
+        ...(ext?.creditsRemaining != null
+          ? { creditsRemaining: ext.creditsRemaining }
+          : {}),
       };
     }
     return statuses;

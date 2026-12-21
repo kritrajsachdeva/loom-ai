@@ -258,8 +258,6 @@ export function SettingsModal() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {Object.entries(health.providers || {}).map(([name, info]) => {
                   const pct = info.remainingPct;
-                  const barWidth =
-                    pct != null ? pct : info.configured ? 100 : 0;
 
                   return (
                     <div
@@ -289,29 +287,46 @@ export function SettingsModal() {
 
                       {info.configured ? (
                         <>
-                          <div className="w-full h-1.5 rounded-full bg-[var(--bg-card-hover)] overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all"
-                              style={{
-                                width: `${barWidth}%`,
-                                background:
-                                  "linear-gradient(90deg, var(--accent-pink), var(--accent-violet), var(--accent-blue))",
-                              }}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                            <span className="font-mono font-medium text-[var(--text-primary)]">
+                          {pct != null ? (
+                            <div className="w-full h-1.5 rounded-full bg-[var(--bg-card-hover)] overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{
+                                  width: `${pct}%`,
+                                  background:
+                                    "linear-gradient(90deg, var(--accent-pink), var(--accent-violet), var(--accent-blue))",
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <div className="w-full h-1.5 rounded-full bg-[var(--bg-card-hover)]" />
+                          )}
+                          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] gap-2">
+                            <span className="font-mono font-medium text-[var(--text-primary)] truncate">
                               {pct != null
                                 ? info.neuronsLimit
                                   ? `${pct}% left (${info.neuronsToday || 0} / ${info.neuronsLimit.toLocaleString()} neurons)`
-                                  : `${pct}% left`
-                                : `${info.requestsToday || 0} used today (no daily % API)`}
+                                  : info.rpd != null &&
+                                      info.remainingRequests != null
+                                    ? `${pct}% left (${info.remainingRequests}/${info.rpd} req)`
+                                    : `${pct}% left`
+                                : `${info.requestsToday || 0} req · ${(info.tokensToday || 0).toLocaleString()} tok today`}
                             </span>
                             <span className="inline-flex items-center gap-1 shrink-0">
                               <Clock className="w-3 h-3" />
                               {formatCountdown(info.resetAt, nowMs)}
                             </span>
                           </div>
+                          {info.models && Object.keys(info.models).length > 1 && (
+                            <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">
+                              {Object.entries(info.models)
+                                .map(
+                                  ([m, b]) =>
+                                    `${m.split("/").pop()}: ${b.remaining}/${b.limit}`,
+                                )
+                                .join(" · ")}
+                            </div>
+                          )}
                         </>
                       ) : (
                         <div className="text-[11px] text-[var(--text-muted)]">
