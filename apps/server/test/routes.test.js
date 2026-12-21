@@ -379,6 +379,7 @@ describe("API routes, SQLite persistence, feedback, and log export", () => {
     expect(observed[0]).not.toBe("code");
     expect(bodyText).toContain("event: artifact");
     expect(bodyText).toContain("one-page-summary.pdf");
+    expect(bodyText).toContain('"pageCount":1');
     expect(bodyText).toContain("data:application/pdf;base64,");
   });
 

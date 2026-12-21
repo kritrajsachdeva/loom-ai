@@ -10,6 +10,7 @@ const { limiter } = require("../providers/limiter");
 const { classifyPrompt } = require("../router-model/classifier");
 const {
   buildPdfWithMeta,
+  parseRequestedPdfPages,
   suggestPdfFilename,
 } = require("../utils/pdf-builder");
 
@@ -51,13 +52,20 @@ function shouldSkipPlannerForShortMessage(message = "") {
   return words.length <= 5;
 }
 
-async function generatePdfArtifact({ titleFallback, markdown, onePage }) {
+async function generatePdfArtifact({
+  titleFallback,
+  markdown,
+  onePage,
+  targetPages = null,
+}) {
   const headingMatch = String(markdown || "").match(/^#{1,3}\s+(.+)$/m);
   const title = headingMatch?.[1]?.trim() || titleFallback || "Loom Document";
+  const resolvedTargetPages = targetPages ?? (onePage ? 1 : null);
   const { buffer, pageCount } = await buildPdfWithMeta({
     title,
     markdown,
-    onePage,
+    onePage: Boolean(onePage || resolvedTargetPages === 1),
+    targetPages: resolvedTargetPages,
   });
   return {
     id: crypto.randomUUID(),
@@ -65,7 +73,7 @@ async function generatePdfArtifact({ titleFallback, markdown, onePage }) {
     mimeType: "application/pdf",
     size: buffer.length,
     pageCount,
-    onePage: Boolean(onePage),
+    onePage: pageCount === 1 || resolvedTargetPages === 1,
     kind: "pdf",
     previewFormat: "pdf",
     textContent: markdown,
@@ -325,17 +333,23 @@ async function runPipeline({
   }
 
   const wantsPdfArtifact = isPdfCreationRequest(message);
+  const requestedPdfPages = wantsPdfArtifact
+    ? parseRequestedPdfPages(message)
+    : null;
 
   let planResult;
   if (wantsPdfArtifact) {
     const useSummarize = attachments.length > 0 || history.length > 0;
-    const isOnePage = /\b(one|1)[- ]?page\b/i.test(message);
+    const pageRule =
+      requestedPdfPages === 1
+        ? "IMPORTANT: Keep total length tightly concise (~320-400 words max) so it fits comfortably on ONE single A4 page."
+        : requestedPdfPages && requestedPdfPages > 1
+          ? `IMPORTANT: Target approximately ${requestedPdfPages} A4 pages cleanly.`
+          : "";
     const pdfDirective = [
       message.slice(0, 1200),
       "",
-      isOnePage
-        ? "IMPORTANT: Keep total length tightly concise (~320-400 words max) so it fits comfortably on ONE single A4 page. Output ONLY the clean, well-structured Markdown content that should appear inside the PDF document itself (title heading, concise sections, bullet points). Include every section completely without cutting off mid-sentence. Do NOT output Python, ReportLab, FPDF scripts, code snippets, or instructions on how to create a PDF — Loom automatically compiles the downloadable PDF file from your Markdown output. Use the complete summary or details from <conversation_history> and <attachment> directly."
-        : "IMPORTANT: Output ONLY the clean, well-structured Markdown content that should appear inside the PDF document itself (title heading, concise sections, bullet points). Include every section completely without cutting off mid-sentence. Do NOT output Python, ReportLab, FPDF scripts, code snippets, or instructions on how to create a PDF — Loom automatically compiles the downloadable PDF file from your Markdown output. Use the complete summary or details from <conversation_history> and <attachment> directly.",
+      `${pageRule ? `${pageRule} ` : ""}Output ONLY the clean, well-structured Markdown content that should appear inside the PDF document itself (title heading, concise sections, bullet points). Include every section completely without cutting off mid-sentence. Do NOT output Python, ReportLab, FPDF scripts, code snippets, or instructions on how to create a PDF — Loom automatically compiles the downloadable PDF file from your Markdown output. Use the complete summary or details from <conversation_history> and <attachment> directly.`,
     ].join("\n");
 
     planResult = {
@@ -502,7 +516,8 @@ async function runPipeline({
             titleFallback:
               attachments[0]?.name?.replace(/\.[^.]+$/, "") || "Loom Summary",
             markdown: fullText,
-            onePage: /\b(one|1)[- ]?page\b/i.test(message),
+            onePage: requestedPdfPages === 1,
+            targetPages: requestedPdfPages,
           });
           artifacts = [pdfArtifact];
           emit("artifact", { file: pdfArtifact });

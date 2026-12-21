@@ -168,11 +168,23 @@ function renderInlineRuns(
 }
 
 function ensureSpace(doc, neededHeight, margin) {
-  if (doc.y + neededHeight > doc.page.height - margin - 26) {
+  const maxY = doc.page.height - margin - 26;
+  if (doc.y > margin + 12 && doc.y + neededHeight > maxY) {
     doc.addPage();
+    doc.x = margin;
+    doc.y = margin;
     return true;
   }
   return false;
+}
+
+function measureRunsHeight(doc, runs, { fontSize, lineGap, width }) {
+  const plain = (runs || []).map((r) => r.text).join("") || " ";
+  doc.font("Helvetica-Bold").fontSize(fontSize);
+  return doc.heightOfString(plain, {
+    width: Math.max(20, width),
+    lineGap,
+  });
 }
 
 function renderTable(
@@ -456,13 +468,14 @@ function renderPdfPass({
                 : bodySize + 0.8;
 
           if (level <= 2) {
-            doc.moveDown(onePage ? 0.25 : 0.45);
             doc.font("Helvetica-Bold").fontSize(size);
             const h = doc.heightOfString(headingText, {
               width: contentWidth - 18,
             });
             const cardH = h + (onePage ? 7 : 10);
-            ensureSpace(doc, cardH + 24, margin);
+            const topGap = doc.y > margin + 12 ? (onePage ? 3 : 6) : 0;
+            const broke = ensureSpace(doc, topGap + cardH + 34, margin);
+            if (!broke && topGap > 0) doc.y += topGap;
             const y = doc.y;
             doc
               .roundedRect(margin, y, contentWidth, cardH, 3)
@@ -478,13 +491,20 @@ function renderPdfPass({
             doc.x = margin;
             doc.y = y + cardH + (onePage ? 3 : 5);
           } else {
-            ensureSpace(doc, 22, margin);
+            doc.font("Helvetica-Bold").fontSize(size);
+            const h = doc.heightOfString(headingText, {
+              width: contentWidth,
+              lineGap,
+            });
+            const topGap = doc.y > margin + 12 ? (onePage ? 2 : 4) : 0;
+            const broke = ensureSpace(doc, topGap + h + 28, margin);
+            if (!broke && topGap > 0) doc.y += topGap;
             doc
-              .moveDown(onePage ? 0.15 : 0.28)
               .font("Helvetica-Bold")
               .fontSize(size)
               .fillColor(palette.bannerSub)
-              .text(headingText, { lineGap });
+              .text(headingText, { width: contentWidth, lineGap });
+            doc.x = margin;
           }
           i += 1;
           continue;
@@ -498,7 +518,17 @@ function renderPdfPass({
             Math.floor((bulletMatch[1] || "").length / 2),
           );
           const leftPad = margin + 8 + depth * 12;
+          const itemWidth = contentWidth - (leftPad - margin) - 11;
           const runs = parseInlineRuns(bulletMatch[2]);
+          const itemH = measureRunsHeight(doc, runs, {
+            fontSize: bodySize,
+            lineGap,
+            width: itemWidth,
+          });
+          const maxContentH = doc.page.height - margin * 2 - 36;
+          if (itemH <= maxContentH) {
+            ensureSpace(doc, itemH + 4, margin);
+          }
           const bulletY = doc.y;
           doc
             .font("Helvetica-Bold")
@@ -510,7 +540,7 @@ function renderPdfPass({
           renderInlineRuns(doc, runs, {
             fontSize: bodySize,
             lineGap,
-            width: contentWidth - (leftPad - margin) - 11,
+            width: itemWidth,
             codeColor: palette.codeText,
           });
           doc.x = margin;
@@ -524,7 +554,17 @@ function renderPdfPass({
           const depth = Math.min(2, Math.floor((numMatch[1] || "").length / 2));
           const leftPad = margin + 6 + depth * 12;
           const numLabel = numMatch[2];
+          const itemWidth = contentWidth - (leftPad - margin) - 18;
           const runs = parseInlineRuns(numMatch[3]);
+          const itemH = measureRunsHeight(doc, runs, {
+            fontSize: bodySize,
+            lineGap,
+            width: itemWidth,
+          });
+          const maxContentH = doc.page.height - margin * 2 - 36;
+          if (itemH <= maxContentH) {
+            ensureSpace(doc, itemH + 4, margin);
+          }
           const startY = doc.y;
           doc
             .font("Helvetica-Bold")
@@ -536,7 +576,7 @@ function renderPdfPass({
           renderInlineRuns(doc, runs, {
             fontSize: bodySize,
             lineGap,
-            width: contentWidth - (leftPad - margin) - 18,
+            width: itemWidth,
             codeColor: palette.codeText,
           });
           doc.x = margin;
@@ -628,45 +668,132 @@ function renderPdfPass({
   });
 }
 
-const ONE_PAGE_PRESETS = [
-  { bodySize: 9.0, lineGap: 1.5, margin: 32 },
-  { bodySize: 8.1, lineGap: 1.1, margin: 28 },
-  { bodySize: 7.3, lineGap: 0.8, margin: 24 },
-  { bodySize: 6.6, lineGap: 0.5, margin: 20 },
+const WORD_TO_PAGE_COUNT = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+};
+
+function parseRequestedPdfPages(message = "") {
+  const match = String(message || "").match(
+    /\b(one|two|three|four|five|\d{1,2})\s*-?\s*pages?\b/i,
+  );
+  if (!match) return null;
+  const token = match[1].toLowerCase();
+  const num = WORD_TO_PAGE_COUNT[token] ?? Number(token);
+  if (!Number.isFinite(num) || num < 1 || num > 20) return null;
+  return Math.floor(num);
+}
+
+const COMPACT_READABLE_PRESETS = [
+  { bodySize: 9.2, lineGap: 1.6, margin: 32, onePage: true },
+  { bodySize: 8.3, lineGap: 1.2, margin: 28, onePage: true },
+  { bodySize: 7.6, lineGap: 0.9, margin: 24, onePage: true },
+  { bodySize: 7.2, lineGap: 0.7, margin: 22, onePage: true },
 ];
+
+const STANDARD_PRESET = {
+  bodySize: 10.2,
+  lineGap: 3.2,
+  margin: 44,
+  onePage: false,
+};
+
+function buildTrimmedMarkdown(lines, keepCount, goalPages) {
+  const sliced = lines.slice(0, Math.max(1, keepCount));
+  // Strip any orphan headings left at the very end without body lines
+  while (sliced.length > 1) {
+    const tail = sliced[sliced.length - 1].trim();
+    if (!tail || /^#{1,3}\s+/.test(tail) || /^---+$/.test(tail)) {
+      sliced.pop();
+    } else {
+      break;
+    }
+  }
+  const fenceCount = sliced.filter((l) => /^```/.test(l.trim())).length;
+  if (fenceCount % 2 === 1) {
+    sliced.push("```");
+  }
+  sliced.push(
+    "",
+    `_Trimmed to fit ${goalPages} ${goalPages === 1 ? "page" : "pages"}._`,
+  );
+  return sliced.join("\n");
+}
 
 async function buildPdfWithMeta({
   title = "Loom AI Document",
   markdown = "",
   onePage = false,
+  targetPages = null,
   theme = "violet",
 } = {}) {
-  if (!onePage) {
+  const goalPages =
+    Number.isFinite(Number(targetPages)) && Number(targetPages) > 0
+      ? Math.floor(Number(targetPages))
+      : onePage
+        ? 1
+        : null;
+
+  if (!goalPages) {
     return renderPdfPass({
       title,
       markdown,
-      onePage: false,
       theme,
-      margin: 44,
-      bodySize: 10.2,
-      lineGap: 3.2,
+      ...STANDARD_PRESET,
     });
   }
 
+  const presets =
+    goalPages === 1
+      ? COMPACT_READABLE_PRESETS
+      : [STANDARD_PRESET, ...COMPACT_READABLE_PRESETS];
+
   let lastResult = null;
-  for (const preset of ONE_PAGE_PRESETS) {
+  for (const preset of presets) {
     lastResult = await renderPdfPass({
       title,
       markdown,
-      onePage: true,
       theme,
       ...preset,
     });
-    if (lastResult.pageCount <= 1) {
+    if (lastResult.pageCount <= goalPages) {
       return lastResult;
     }
   }
-  return lastResult;
+
+  // Even at readable minimum (7.2pt), content still spans > goalPages: trim cleanly via binary search
+  const lines = String(markdown || "").split(/\r?\n/);
+  if (lines.length <= 1) {
+    return lastResult;
+  }
+
+  const minPreset =
+    COMPACT_READABLE_PRESETS[COMPACT_READABLE_PRESETS.length - 1];
+  let lo = 1;
+  let hi = lines.length - 1;
+  let bestFit = null;
+
+  for (let step = 0; step < 8 && lo <= hi; step += 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    const trimmedMd = buildTrimmedMarkdown(lines, mid, goalPages);
+    const candidate = await renderPdfPass({
+      title,
+      markdown: trimmedMd,
+      theme,
+      ...minPreset,
+    });
+    if (candidate.pageCount <= goalPages) {
+      bestFit = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  return bestFit || lastResult;
 }
 
 async function buildPdfBuffer(opts = {}) {
@@ -687,6 +814,7 @@ module.exports = {
   PDF_THEMES,
   buildPdfWithMeta,
   buildPdfBuffer,
+  parseRequestedPdfPages,
   suggestPdfFilename,
   parseInlineRuns,
 };

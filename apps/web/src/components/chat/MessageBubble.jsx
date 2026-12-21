@@ -186,6 +186,11 @@ export function MessageBubble({
                     <span className="truncate max-w-[180px] font-medium">
                       {att.name}
                     </span>
+                    {att.pageCount != null && (
+                      <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                        ({att.pageCount}p)
+                      </span>
+                    )}
                   </button>
                 ),
               )}
@@ -456,8 +461,8 @@ export function MessageBubble({
                           {att.name}
                         </div>
                         <div className="text-[10px] text-[var(--text-muted)] uppercase">
-                          PDF Document
-                          {att.pageCount
+                          {att.kind === "pdf" ? "PDF Document" : "Document"}
+                          {att.pageCount != null
                             ? ` · ${att.pageCount} ${att.pageCount === 1 ? "page" : "pages"}`
                             : ""}
                           {att.size

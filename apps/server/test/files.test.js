@@ -220,4 +220,67 @@ describe("files extraction endpoint and header quota tracking", () => {
     expect(gemStatus.cooldownRemainingMs).toBe(0);
     expect(gemStatus.status).toBe("ready");
   });
+
+  it("trims oversized content to fit requested targetPages while keeping headings and list items intact across page breaks", async () => {
+    const { PDFParse } = require("pdf-parse");
+    const {
+      buildPdfWithMeta,
+      parseRequestedPdfPages,
+    } = require("../src/utils/pdf-builder");
+
+    expect(parseRequestedPdfPages("make a 1-page pdf")).toBe(1);
+    expect(parseRequestedPdfPages("create a two page summary pdf")).toBe(2);
+    expect(parseRequestedPdfPages("generate a 3 pages report")).toBe(3);
+    expect(parseRequestedPdfPages("summarize this")).toBeNull();
+
+    // Very long markdown that cannot fit on 1 page by shrinking alone (~2000 words)
+    const oversized = Array.from(
+      { length: 45 },
+      (_, idx) =>
+        `## Section ${idx + 1}: Architecture Module\n- Bullet item ${idx + 1} explains synchronization, memory safety, locks, queues, retries, and backpressure across workers in detail.`,
+    ).join("\n\n");
+
+    const onePageRes = await buildPdfWithMeta({
+      title: "Oversized Brief",
+      markdown: oversized,
+      targetPages: 1,
+    });
+    expect(onePageRes.pageCount).toBe(1);
+    const p1 = new PDFParse({ data: onePageRes.buffer });
+    const parsed1 = await p1.getText();
+    await p1.destroy();
+    expect(parsed1.total).toBe(1);
+    expect(parsed1.text).toContain("Trimmed to fit 1 page.");
+
+    const twoPageRes = await buildPdfWithMeta({
+      title: "Two Page Brief",
+      markdown: oversized,
+      targetPages: 2,
+    });
+    expect(twoPageRes.pageCount).toBeLessThanOrEqual(2);
+
+    // Ensure multi-line list item is never split across a page boundary
+    const boundaryDoc = Array.from({ length: 42 }, (_, idx) =>
+      idx === 21
+        ? `- UNIQUE_ITEM_BOUNDARY_START: ${"markerword ".repeat(34)} UNIQUE_ITEM_BOUNDARY_END`
+        : `- Standard row ${idx + 1}: concise summary point with normal wrapping across lines of text on page one for boundary testing.`,
+    ).join("\n\n");
+
+    const multiRes = await buildPdfWithMeta({
+      title: "Boundary Integrity Test",
+      markdown: boundaryDoc,
+    });
+    const pm = new PDFParse({ data: multiRes.buffer });
+    const parsedMulti = await pm.getText();
+    await pm.destroy();
+    expect(parsedMulti.pages.length).toBeGreaterThanOrEqual(2);
+    const pageWithStart = parsedMulti.pages.findIndex((p) =>
+      p.text.includes("UNIQUE_ITEM_BOUNDARY_START"),
+    );
+    const pageWithEnd = parsedMulti.pages.findIndex((p) =>
+      p.text.includes("UNIQUE_ITEM_BOUNDARY_END"),
+    );
+    expect(pageWithStart).toBeGreaterThanOrEqual(0);
+    expect(pageWithEnd).toBe(pageWithStart);
+  });
 });

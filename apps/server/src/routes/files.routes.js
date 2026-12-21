@@ -225,20 +225,22 @@ router.post(
       .slice(0, 120);
     const content = String(req.body?.content || "").trim();
     const onePage = Boolean(req.body?.onePage);
+    const targetPages = req.body?.targetPages
+      ? Number(req.body.targetPages)
+      : null;
     const theme = String(req.body?.theme || "violet").trim();
     if (!content) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          error: "Document content is required to generate PDF.",
-        });
+      return res.status(400).json({
+        success: false,
+        error: "Document content is required to generate PDF.",
+      });
     }
 
     const { buffer, pageCount } = await buildPdfWithMeta({
       title,
       markdown: content,
       onePage,
+      targetPages,
       theme,
     });
     const filename = suggestPdfFilename(title);
