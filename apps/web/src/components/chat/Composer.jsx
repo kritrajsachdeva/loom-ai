@@ -229,7 +229,7 @@ export function Composer({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 mt-1 border-t border-[var(--border-subtle)]">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -268,7 +268,11 @@ export function Composer({
           </button>
 
           {/* Loom Mode Selector Pill */}
-          <div className="hidden sm:flex items-center p-0.5 rounded-xl bg-[var(--bg-base)] border border-[var(--border-subtle)] ml-1">
+          <div
+            className="flex items-center p-0.5 rounded-xl bg-[var(--bg-base)] border border-[var(--border-subtle)] sm:ml-1"
+            role="group"
+            aria-label="Routing mode"
+          >
             {MODE_OPTIONS.map((opt) => {
               const Icon = opt.icon;
               const active = modePreference === opt.id;
@@ -278,13 +282,14 @@ export function Composer({
                   type="button"
                   onClick={() => setModePreference(opt.id)}
                   title={opt.title}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                  aria-pressed={active}
+                  className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                     active
                       ? "loom-pill-active"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className="w-3 h-3 shrink-0" />
                   <span>{opt.label}</span>
                 </button>
               );
