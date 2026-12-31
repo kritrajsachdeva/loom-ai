@@ -1,4 +1,4 @@
-# Loom AI v2
+# Loom AI
 
 Loom AI is a general-purpose multi-model assistant that decomposes complex prompts into smaller sub-tasks, routes each sub-task to the specialist model best suited for it, executes independent sub-tasks in parallel dependency waves, and weaves the results into one coherent streamed answer.
 
